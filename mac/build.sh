@@ -37,5 +37,6 @@ if [[ -n "${SKIFF_SERVER:-}" ]]; then
 fi
 
 # Signed for this Mac only, so macOS asks for permissions again after each rebuild, and another Mac warns before opening it.
-codesign --force --deep --sign - $app
+# The hardened runtime keeps other software from loading its code into Skiff. WebRTC needs the exception in Skiff.entitlements, because nothing here is signed by a team.
+codesign --force --deep --options runtime --entitlements Skiff.entitlements --sign - $app
 echo "Built $PWD/$app"
