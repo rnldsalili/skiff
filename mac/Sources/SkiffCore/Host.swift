@@ -2,86 +2,132 @@ import AppKit
 import IOKit.pwr_mgt
 import WebRTC
 
-/// Everything the two devices say to each other once connected, except video and terminal bytes.
+/// Everything the two devices say to each other once connected, except video, sound, files and terminal bytes.
 struct Message: Codable {
   var t: String
   var n: Int?, x: Double?, y: Double?, w: Double?, h: Double?, pw: Int?, ph: Int?
-  var b: String?, c: Int?, s: String?, m: [String]?, at: Double?, on: Bool?
+  var b: String?, c: Int?, s: String?, m: [String]?, at: Double?, on: Bool?, d: [Shown]?
+  /// A display the other device can choose.
+  struct Shown: Codable { let n: Int, s: String, w: Double, h: Double }
 }
 
-/// What travels sealed through Cloudflare while connecting.
-struct Signal: Codable {
-  var k: String, s: String
-  var sdp: String?, mid: String?, line: Int32?
+/// WebRTC reads its settings once per process, so the ones for hosting and for viewing go in together:
+/// send without smoothing, never drop frames for it, and show them on arrival.
+public let webRTCSettings: Void = RTCInitFieldTrialDictionary([
+  "WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:0", "WebRTC-FrameDropper": "Disabled", "WebRTC-ForcePlayoutDelay": "min_ms:0,max_ms:0",
+])
+
+/// What a session reaches on this Mac. Tests put stand-ins here, so they never touch the real things.
+public struct Desk {
+  public struct Demo {
+    public let displays: [Display], start: (_ display: Int, @escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void
+    public init(displays: [Display], start: @escaping (_ display: Int, @escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void) { (self.displays, self.start) = (displays, start) }
+  }
+
+  public var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
+  public var clipboard = NSPasteboard.general
+  public var downloads = URL.downloadsDirectory
+  /// ⌃⌘Q. Looking up the key needs the main thread, so this must not run on it.
+  public var lock: () -> Void = { DispatchQueue.global().async { Input().key("q", modifiers: ["cmd", "ctrl"]) } }
+  public var mission: () -> Void = { NSWorkspace.shared.open(URL(filePath: "/System/Applications/Mission Control.app")) }
+  /// Made-up displays and a test tone instead of the real screen and sound.
+  public var demo: Demo?
+  public init() {}
 }
 
-/// What the Worker itself says: how to get through to each other, and whether the Mac is there.
-struct Relay: Decodable {
-  struct Server: Decodable { let urls: [String], username: String?, credential: String? }
-  let ice: [Server]?, mac: Bool?
-  var servers: [RTCIceServer]? { ice?.map { RTCIceServer(urlStrings: $0.urls, username: $0.username, credential: $0.credential) } }
-}
-
+/// Lets the devices in this Mac's group see and control it. Use it on the main thread.
 public final class SkiffHost {
-  public enum State { case offline, waiting, connected }
+  public enum State: Equatable { case off, offline, waiting, connected(String) }
   public var onState: (State) -> Void = { _ in }
+  public var onConnected: (String) -> Void = { _ in }
+  /// Locks the screen when a device closes its session, or has been gone for `patience` seconds.
+  public var locksAfterwards = false
+  public var patience = 30.0
+  public var desk = Desk()
 
-  /// For tests: shows this instead of the real screen, and passes events here instead of to the Mac.
-  public var demo: (size: CGSize, start: (@escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void, post: (CGEvent) -> Void)?
-
-  private let pairing: Pairing
+  private let fleet: Fleet
   private let terminal = Terminal()
-  private var meeting: Meeting!
-  private var ice: [RTCIceServer] = []
   private var session: Session?
-  private var isOnline = false
-  private var awake = Assertion(kIOPMAssertionTypePreventSystemSleep) // only holds on mains power
+  private var awake: Assertion?
+  private var lockLater: DispatchWorkItem?
+  public private(set) var isAllowed = false
 
-  public init(pairing: Pairing) {
-    self.pairing = pairing
-    // The other device must show frames on arrival instead of smoothing them out.
-    RTCInitFieldTrialDictionary(["WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:0", "WebRTC-FrameDropper": "Disabled"])
-    meeting = Meeting(pairing: pairing, role: "mac") { text in
-      DispatchQueue.main.async { [weak self] in self?.received(text) }
-    } onOnline: { online in
-      DispatchQueue.main.async { [weak self] in self?.isOnline = online; self?.report() }
-    }
+  public init(fleet: Fleet) {
+    self.fleet = fleet
+    _ = webRTCSettings
+    fleet.toHost = { [weak self] in self?.received(from: $0, $1, ice: $2) }
+    fleet.onChange[ObjectIdentifier(self)] = { [weak self] in self?.checkFleet() }
   }
 
   public func start() {
-    meeting.start()
-    NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-      self?.meeting.reconnectNow()
-    }
+    guard !isAllowed else { return }
+    isAllowed = true
+    awake = Assertion(kIOPMAssertionTypePreventSystemSleep) // only holds on mains power
+    fleet.need(.control, true)
+    report()
   }
 
-  public func disconnect() { session?.close() }
+  /// Ends the session, but leaves work in the terminal running.
+  public func stop() {
+    guard isAllowed else { return }
+    isAllowed = false
+    session?.end(.off)
+    lockLater?.cancel()
+    awake = nil
+    fleet.need(.control, false)
+    report()
+  }
 
-  private func report() { onState(session?.isConnected == true ? .connected : isOnline ? .waiting : .offline) }
+  public func disconnect() { session?.end(.ended) }
 
-  private func received(_ text: String) {
-    if text.hasPrefix("{") { // from the Worker itself
-      if let servers = (try? JSONDecoder().decode(Relay.self, from: Data(text.utf8)))?.servers { ice = servers }
+  private func report() {
+    onState(!isAllowed ? .off : session?.isConnected == true ? .connected(session!.controller.name) : fleet.isCurrent ? .waiting : .offline)
+  }
+
+  private func checkFleet() {
+    if let session, !fleet.isTrusted(session.controller.id) { session.end(.ended) }
+    report()
+  }
+
+  private func received(from device: Fleet.Device, _ signal: Signal, ice: [RTCIceServer]?) {
+    guard signal.k == "hello" else {
+      if signal.s == session?.id, device.id == session?.controller.id { session?.received(signal) }
       return
     }
-    guard let data = pairing.open(text, from: "phone"), let signal = try? JSONDecoder().decode(Signal.self, from: data) else { return }
-    if signal.k == "hello" {
-      session?.close()
-      let new = Session(id: signal.s, ice: ice, terminal: terminal, demo: demo) { [weak self] signal in
-        guard let self, let data = try? JSONEncoder().encode(signal), let text = try? pairing.seal(data, from: "mac") else { return }
-        meeting.send(text)
-      }
-      new.onChange = { [weak self, weak new] ended in
-        DispatchQueue.main.async {
-          if ended, let self, self.session === new { self.session = nil }
-          self?.report()
-        }
-      }
-      session = new
-      new.offer()
-    } else if signal.s == session?.id {
-      session?.received(signal)
+    func refuse(_ why: Session.End) { fleet.signal(Signal(k: "bye", s: signal.s, why: why.rawValue), to: device.id) }
+    guard isAllowed else { return refuse(.off) }
+    guard signal.v ?? 0 >= Fleet.version else { return refuse(.update) }
+    if let session, session.controller.id != device.id {
+      if signal.take != true { return refuse(.busy) }
+      session.end(.taken)
+    } else { session?.end(.lost) }
+    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminal: terminal, desk: desk) { [fleet] signal in
+      if Thread.isMainThread { fleet.signal(signal, to: device.id) } else { DispatchQueue.main.async { fleet.signal(signal, to: device.id) } }
     }
+    new.onConnected = { [weak self, weak new] in
+      guard let self, let new, session === new else { return }
+      lockLater?.cancel()
+      fleet.busy = device.id
+      onConnected(device.name)
+      report()
+    }
+    new.onEnd = { [weak self, weak new] why, wasConnected in
+      guard let self, session === new else { return }
+      session = nil
+      fleet.busy = ""
+      if wasConnected { lockIfWanted(after: why) }
+      report()
+    }
+    session = new
+    new.offer()
+  }
+
+  private func lockIfWanted(after why: Session.End) {
+    guard locksAfterwards, why == .closed || why == .lost else { return }
+    if why == .closed { return desk.lock() }
+    let item = DispatchWorkItem { [weak self] in if self?.locksAfterwards == true { self?.desk.lock() } }
+    lockLater = item
+    DispatchQueue.main.asyncAfter(deadline: .now() + patience, execute: item)
   }
 }
 

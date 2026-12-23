@@ -6,7 +6,7 @@ final class Input {
   /// Replaced in tests, so they never touch the real screen.
   var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
   private let source = CGEventSource(stateID: .hidSystemState)
-  private var held: CGMouseButton?, clicks = 1, clickFlags = CGEventFlags(), lastPointer = -1
+  private var held: [CGMouseButton] = [], clicks = 1, clickFlags = CGEventFlags(), lastPointer = -1
   private var heldKeys = Set<CGKeyCode>()
   private var restX = 0.0, restY = 0.0 // parts of a point not scrolled yet
   private var fitted: (window: AXUIElement, before: CGRect)?
@@ -33,7 +33,7 @@ final class Input {
 
   func move(to point: CGPoint, number: Int?) {
     guard isNewest(number) else { return }
-    mouse(held.flatMap { Self.mouse[$0]?.drag } ?? .mouseMoved, point, held ?? .left)
+    mouse(held.last.flatMap { Self.mouse[$0]?.drag } ?? .mouseMoved, point, held.last ?? .left)
   }
 
   func button(_ name: String?, isDown: Bool, at point: CGPoint, clicks count: Int, modifiers: [String] = [], number: Int?) {
@@ -41,11 +41,13 @@ final class Input {
     let button: CGMouseButton = name == "right" ? .right : name == "middle" ? .center : .left
     if isDown {
       mouse(.mouseMoved, point, button)
-      (held, clicks, clickFlags) = (button, min(max(count, 1), 3), Self.flags(modifiers))
+      held.removeAll { $0 == button }
+      held.append(button)
+      (clicks, clickFlags) = (min(max(count, 1), 3), Self.flags(modifiers))
       mouse(Self.mouse[button]!.down, point, button)
-    } else if held == button {
+    } else if held.contains(button) {
       mouse(Self.mouse[button]!.up, point, button)
-      held = nil
+      held.removeAll { $0 == button }
     }
   }
 
@@ -64,8 +66,8 @@ final class Input {
 
   /// A lost connection must not leave a button or key held down on the Mac.
   func releaseAll() {
-    if let held { mouse(Self.mouse[held]!.up, CGEvent(source: nil)?.location ?? .zero, held) }
-    held = nil
+    for button in held { mouse(Self.mouse[button]!.up, CGEvent(source: nil)?.location ?? .zero, button) }
+    held = []
     for code in heldKeys { key(code: code, isDown: false, modifiers: []) }
     lastPointer = -1
   }
@@ -96,8 +98,18 @@ final class Input {
     if let code = Self.named[name] { return press(code, flags) }
     guard let character = name.first, name.count == 1 else { return }
     let layout = DispatchQueue.main.sync(execute: Self.layout)
-    guard let key = layout[character] ?? layout[Character(character.lowercased())] else { return }
+    guard let key = Self.place(of: character, in: layout) else { return }
     press(key.code, key.flags.union(flags))
+  }
+
+  typealias Layout = [Character: (code: CGKeyCode, flags: CGEventFlags)]
+  /// The keys of a US keyboard, in the order of their codes.
+  private static let latin = Array("asdfhgzxcv§bqweryt123465=97-80]ou[ip\rlj'k;\\,/nm.\t `")
+
+  /// On layouts without Latin letters, such as Russian, shortcuts are where a US keyboard has them.
+  static func place(of character: Character, in layout: Layout) -> (code: CGKeyCode, flags: CGEventFlags)? {
+    let small = Character(character.lowercased())
+    return layout[character] ?? layout[small] ?? latin.firstIndex(of: small).map { (CGKeyCode($0), []) }
   }
 
   /// One physical key on another Mac's keyboard going down or up.
@@ -119,7 +131,7 @@ final class Input {
   }
 
   /// Which key types which character on the keyboard layout in use. Must run on the main thread.
-  static func layout() -> [Character: (code: CGKeyCode, flags: CGEventFlags)] {
+  static func layout() -> Layout {
     guard let input = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
       let property = TISGetInputSourceProperty(input, kTISPropertyUnicodeKeyLayoutData) else { return [:] }
     let data = Unmanaged<CFData>.fromOpaque(property).takeUnretainedValue() as Data
@@ -141,9 +153,10 @@ final class Input {
     return map
   }
 
-  /// Resizes the front window to the other device's shape and says where it ended up. A second call puts it back.
-  @MainActor func fitWindow(aspect: Double, of app: pid_t? = NSWorkspace.shared.frontmostApplication?.processIdentifier) -> CGRect? {
-    guard aspect.isFinite, aspect > 0.1, aspect < 10, let app, let screen = NSScreen.screens.first else { return nil }
+  /// Resizes the front window to the other device's shape, on the display it shows, and says where it ended up. A second call puts it back.
+  @MainActor func fitWindow(aspect: Double, on display: Int, of app: pid_t? = NSWorkspace.shared.frontmostApplication?.processIdentifier) -> CGRect? {
+    guard aspect.isFinite, aspect > 0.1, aspect < 10, let app, let main = NSScreen.screens.first,
+      let screen = NSScreen.screens.first(where: { $0.displayID == display }) else { return nil }
     let element = AXUIElementCreateApplication(app)
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &value) == .success, let value else { return nil }
@@ -157,7 +170,7 @@ final class Input {
     let free = screen.visibleFrame // counts y from the bottom, windows count from the top
     let width = min(free.width, free.height * aspect), height = min(free.height, width / aspect)
     fitted = (window, before)
-    setFrame(of: window, CGRect(x: free.minX, y: screen.frame.maxY - free.maxY, width: width, height: height))
+    setFrame(of: window, CGRect(x: free.minX, y: main.frame.maxY - free.maxY, width: width, height: height))
     return frame(of: window)
   }
 

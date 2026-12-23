@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy – Skiff</title>
+<link rel="icon" href="boat.svg">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" type="module"></script>
+
+<header class="sky low">
+  <nav class="wide"><a href="/">Skiff</a> <a href="/account">Account</a></nav>
+  <div class="wide hero">
+    <h1>Privacy</h1>
+    <p>What Skiff’s service knows about you, and what it can’t know.</p>
+  </div>
+  <div class="wave far"></div><div class="wave middle"></div><div class="wave near"></div>
+</header>
+
+<main class="wide">
+  <section>
+    <h2>What it can’t see</h2>
+    <p>Your screen, clicks, typing, terminal, clipboard, files and sound go from one of your devices straight to the other. They are encrypted on the way, so only your own devices can read them. Some networks don’t allow a direct connection. Then they pass through Cloudflare, the company that carries the traffic, and are still encrypted.</p>
+  </section>
+  <section>
+    <h2>What it stores</h2>
+    <ul>
+      <li><b>For each device:</b> its name, whether it is a Mac or an Android device, its version of Skiff, when it was last connected, which device approved it, and the numbers it proves itself with. Nobody can get in with those numbers alone.</li>
+      <li><b>For each passkey:</b> when and on which device you added it, how often it was used, and the numbers to check it with. Your fingerprint, face or PIN never leaves your own device.</li>
+      <li><b>For an hour at most:</b> devices that wait for your approval, and codes for pairing and signing in. They are cleared the next time the service is used.</li>
+      <li><b>If you create an account:</b> your internet address (IP address), or the part of it that your whole network shares, so that nobody can create too many accounts in a day. It is deleted with the first new account on a later day.</li>
+    </ul>
+    <p>There is no email address, password, advertising or tracking, and this website stores nothing in your browser.</p>
+  </section>
+  <section>
+    <h2>What passes through</h2>
+    <ul>
+      <li>While two of your devices connect, they tell each other their internet addresses through Skiff’s service. It passes them on and doesn’t store them.</li>
+      <li>It knows which of your devices are online, and which one controls which.</li>
+      <li>It runs on Cloudflare’s computers. Cloudflare sees your internet address and uses it to stop too many requests. It also counts how much each account sends through it, under a number that isn’t your account’s. See <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare’s privacy policy</a>.</li>
+    </ul>
+  </section>
+  <section>
+    <h2>Deleting it</h2>
+    <p>Remove a device or delete your whole account in Skiff or on the <a href="/account">account page</a>. It is gone from the service at once. When you remove a device, only its number stays, with the devices it approved. Cloudflare can still bring back older copies of the data for up to 30 days.</p>
+  </section>
+  <section>
+    <h2>Who runs it</h2>
+    <p id="who">The person who set it up for you. Ask them if you have questions.</p>
+  </section>
+</main>
+<footer class="wide small"><a href="/">Skiff</a> <a href="/account">Account</a></footer>
+</html>

@@ -1,7 +1,5 @@
 #!/bin/zsh
-# Sets up Skiff on this Mac, on Cloudflare and on an Android device connected by USB. Safe to run again.
-#   ./setup.sh             set up or update everything
-#   ./setup.sh --new-code  also replace the pairing, which locks out every device paired before (use this if one is lost)
+# Sets up Skiff on this Mac, on Cloudflare and on an Android device connected by USB. Safe to run again, which updates everything.
 set -euo pipefail
 cd "${0:A:h}"
 config="$HOME/Library/Application Support/Skiff/config.json"
@@ -15,16 +13,17 @@ log=$(wrangler deploy | tee /dev/stderr)
 url=$(print -r -- "$log" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | head -1)
 [[ -n "$url" ]] || { echo "Couldn't find the Worker's address in Wrangler's answer above."; exit 1; }
 
-step "2/4  Pairing"
-if [[ "${1:-}" == --new-code || ! -f "$config" ]]; then secret=$(openssl rand -base64 32); else secret=$(plutil -extract secret raw "$config"); fi
-hex=$(print -rn -- "$secret" | base64 -d | xxd -p -c 64)
-room=$(printf room | openssl dgst -sha256 -mac HMAC -macopt "hexkey:$hex" | awk '{print $NF}')
-print -rn -- "$room" | wrangler secret put ROOM
+step "2/4  Your key to it"
+# Only a Mac with this secret can start a new group of devices on your Worker.
+secret=$(plutil -extract setup raw "$config" 2>/dev/null) || secret=$(openssl rand -hex 32)
+print -rn -- "$secret" | wrangler secret put SETUP
 mkdir -p "${config:h}"
-(umask 077; printf '{"url":"%s","secret":"%s"}\n' "${url/https:/wss:}" "$secret" > "$config.new")
+(umask 077; printf '{"url":"%s","setup":"%s"}\n' "${url/https:/wss:}" "$secret" > "$config.new")
 mv "$config.new" "$config"
 
-if [[ "$(wrangler secret list)" != *TURN_KEY_TOKEN* ]]; then
+secrets=$(wrangler secret list)
+if [[ "$secrets" == *'"ROOM"'* ]]; then print y | wrangler secret delete ROOM; fi # from the time when all devices shared one secret
+if [[ "$secrets" != *TURN_KEY_TOKEN* ]]; then
   cat <<'TEXT'
 
 The relay is used when a mobile network blocks direct connections. To turn it on, open
@@ -39,9 +38,9 @@ TEXT
   fi
 fi
 
-step "3/4  Mac apps"
+step "3/4  Mac app"
 mac/build.sh
-osascript -e 'quit app id "dev.skiff.mac"' 2>/dev/null || true
+for id in app.skiff.mac dev.skiff.mac; do osascript -e "quit app id \"$id\"" 2>/dev/null || true; done # the second is the ID it had before
 rm -rf /Applications/Skiff.app
 cp -R mac/Skiff.app /Applications/
 open /Applications/Skiff.app
@@ -52,14 +51,15 @@ export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Con
 (cd android && ./gradlew -q :app:assembleRelease)
 apk=android/app/build/outputs/apk/release/app-release.apk
 adb="$ANDROID_HOME/platform-tools/adb"
-if "$adb" -d get-state >/dev/null 2>&1; then "$adb" -d install -r "$apk"
+if "$adb" -d get-state >/dev/null 2>&1; then
+  "$adb" -d install -r "$apk"
+  if [[ "$("$adb" -d shell pm list packages dev.skiff)" == *dev.skiff* ]]; then echo "The old Skiff is still on this device under its former ID. Uninstall it there: the new one doesn't need it."; fi
 else echo "No Android device found over USB. Connect one with USB debugging on and run this again, or copy $PWD/$apk to it."; fi
 
 cat <<'TEXT'
 
-Done. Now:
-  1. Allow Skiff under Accessibility and Screen Recording when macOS asks, then quit and reopen Skiff.
-  2. Click the sailboat in the menu bar and choose Pair a Device.
-  3. Open Skiff on your phone or tablet and scan the code.
-     To use another Mac instead, copy "mac/Skiff Remote.app" to it, open it and paste the code.
+Done. Now click the sailboat in the menu bar:
+  1. Turn on Allow This Mac to Be Controlled. Allow Skiff under Accessibility and Screen Recording when macOS asks, then quit and reopen Skiff.
+  2. Choose Pair a Device and scan the code with Skiff on your phone or tablet.
+     To use another Mac, copy "mac/Skiff.app" to it, choose Control Another Mac there and paste the code.
 TEXT

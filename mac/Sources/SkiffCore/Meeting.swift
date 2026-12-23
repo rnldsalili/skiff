@@ -3,21 +3,21 @@ import Network
 
 /// Keeps this Mac in touch with the Cloudflare Worker, reconnecting until it is stopped.
 final class Meeting {
-  /// Called instead of reconnecting when the Worker sends us away for good. Without it, we keep trying.
-  var onRefused: ((Refusal) -> Void)?
-  enum Refusal { case wrongPairing, replaced }
+  enum Refusal { case removed, tooOld }
 
-  private let pairing: Pairing, role: String
+  private let request: () -> URLRequest
   private let onText: (String) -> Void
   private let onOnline: (Bool) -> Void
+  private let onRefused: (Refusal) -> Void
   private var task: URLSessionWebSocketTask?
   private var loop: Task<Void, Never>?
   private let answered = Flag()
   private let network = NWPathMonitor()
   private var interfaces: [String]?
 
-  init(pairing: Pairing, role: String, onText: @escaping (String) -> Void, onOnline: @escaping (Bool) -> Void) {
-    (self.pairing, self.role, self.onText, self.onOnline) = (pairing, role, onText, onOnline)
+  /// Everything is reported on background threads.
+  init(request: @escaping () -> URLRequest, onText: @escaping (String) -> Void, onOnline: @escaping (Bool) -> Void, onRefused: @escaping (Refusal) -> Void) {
+    (self.request, self.onText, self.onOnline, self.onRefused) = (request, onText, onOnline, onRefused)
   }
 
   func start() {
@@ -38,29 +38,32 @@ final class Meeting {
       var pause = 1.0
       while !Task.isCancelled {
         let began = Date()
-        let refusal = await self?.stayConnected()
+        let end = await self?.stayConnected()
         guard !Task.isCancelled else { return }
         self?.onOnline(false)
-        if let refusal, let onRefused = self?.onRefused { return onRefused(refusal) }
-        pause = Date().timeIntervalSince(began) > 30 ? 1 : min(pause * 2, 30)
+        switch end {
+        case .refused(let refusal): self?.onRefused(refusal); return
+        case .replaced: pause = 30 // another copy of Skiff uses this membership, and hurrying would only push it out
+        default: pause = Date().timeIntervalSince(began) > 30 ? 1 : min(pause * 2, 30)
+        }
         try? await Task.sleep(for: .seconds(pause))
       }
     }
   }
 
-  /// The old socket can be dead without knowing it, for example after sleep.
+  /// After sleep the old socket is dead but does not know it yet.
   func reconnectNow() { task?.cancel(); connect() }
 
   func stop() { loop?.cancel(); task?.cancel(); network.cancel() }
 
   func send(_ text: String) { task?.send(.string(text)) { _ in } }
 
-  private func stayConnected() async -> Refusal? {
-    guard let url = URL(string: pairing.url)?.appending(path: role) else { return nil }
-    var request = URLRequest(url: url, timeoutInterval: 15)
-    request.setValue("Bearer \(pairing.room)", forHTTPHeaderField: "Authorization")
-    let task = URLSession.shared.webSocketTask(with: request)
-    self.task = task
+  private enum End { case lost, replaced, refused(Refusal) }
+
+  private func stayConnected() async -> End {
+    let task = URLSession.shared.webSocketTask(with: request())
+    // On the main thread, like cancelling. Otherwise an attempt that was just cancelled could still put its dead socket here.
+    guard await MainActor.run(body: { if !Task.isCancelled { self.task = task }; return !Task.isCancelled }) else { return .lost }
     task.resume()
     answered.value = true
     let keepalive = Task { [answered] in
@@ -73,11 +76,15 @@ final class Meeting {
     }
     defer { keepalive.cancel(); task.cancel() }
     while !Task.isCancelled, let message = try? await task.receive() {
-      guard case .string(let text) = message else { continue }
+      guard case .string(let text) = message, !Task.isCancelled else { continue }
       if text == "pong" { answered.value = true; onOnline(true) } else { onText(text) }
     }
-    if (task.response as? HTTPURLResponse)?.statusCode == 401 { return .wrongPairing }
-    return task.closeCode.rawValue == 4000 ? .replaced : nil
+    switch ((task.response as? HTTPURLResponse)?.statusCode, task.closeCode.rawValue) {
+    case (401, _), (_, 4001): return .refused(.removed)
+    case (410, _): return .refused(.tooOld)
+    case (_, 4000): return .replaced
+    default: return .lost
+    }
   }
 
   private final class Flag: @unchecked Sendable {

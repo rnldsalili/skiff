@@ -8,7 +8,6 @@ let package = Package(
   targets: [
     .target(name: "SkiffCore", dependencies: ["WebRTC"]),
     .executableTarget(name: "Skiff", dependencies: ["SkiffCore"]),
-    .executableTarget(name: "SkiffRemote", dependencies: ["SkiffCore"]),
     .executableTarget(name: "Bench", dependencies: ["SkiffCore"]),
     .testTarget(name: "SkiffCoreTests", dependencies: ["SkiffCore"]),
   ],

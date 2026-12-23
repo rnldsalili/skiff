@@ -1,20 +1,230 @@
 import AppKit
+import CryptoKit
 import XCTest
 @testable import SkiffCore
 
 final class CoreTests: XCTestCase {
-  let pairing = Pairing(url: "wss://example.test", secret: Data(0..<32))
+  // The same values are checked in the Android and Worker tests, which proves that all sides agree.
+  let group = "00112233445566778899aabbccddeeff"
+  let a = DeviceKey(try! P256.Signing.PrivateKey(rawRepresentation: Data(base64Encoded: "g9gj3paXdoInTj0CznFsuIhbxdVQMzNCA2ASaqZkNes=")!))
+  let b = DeviceKey(try! P256.Signing.PrivateKey(rawRepresentation: Data(base64Encoded: "rSDXgQZrNl9tVir59FSoNla+ZdpYgqHZBImJxc6OYAY=")!))
 
-  /// The same values are checked in the Android tests, which proves both sides agree.
-  func testPairingMatchesAndroid() throws {
-    XCTAssertEqual(pairing.room, "b9522effed6db2bb2af305d35c76e2a0ca52a03b243b87ee44922937dbf73a7a")
-    let sealed = try pairing.seal(Data("hi".utf8), from: "mac")
-    XCTAssertEqual(pairing.open(sealed, from: "mac"), Data("hi".utf8))
-    XCTAssertNil(pairing.open(sealed, from: "phone"), "a message sent back to its sender must not open")
-    XCTAssertNil(pairing.open("AAAA" + sealed.dropFirst(4), from: "mac"))
-    XCTAssertEqual(Pairing(code: " \(pairing.code)\n")?.room, pairing.room)
-    let secret = pairing.secret.base64EncodedString()
-    for bad in ["", "https://example.com", "skiff1|wss://a|AAAA", "skiff1|javascript:x|\(secret)", "skiff1|wss://|\(secret)", "skiff2|wss://a|\(secret)"] { XCTAssertNil(Pairing(code: bad), bad) }
+  func testIdentityMatchesTheOtherPlatforms() throws {
+    XCTAssertEqual(a.key, "BHc9iDjtJE8yIf1Y0SXkcmcqF5rpWT6h3oCxxXOgYvzJRX2b2zmt8mkA+mOX426YsXwAOUdrMpIDrW2TAz91EW4=")
+    XCTAssertEqual(a.id, "f2e579e7b14256fbdf2dce4d95c2e9d0")
+    XCTAssertEqual(b.id, "a4827f67d51950384bdbbaf2f812aa2b")
+    XCTAssertEqual(Fleet.check(a.id), "F2E5\u{A0}79E7\u{A0}B142\u{A0}56FB\u{A0}DF2D")
+    let add = "MEYCIQDTd5OlcXI9WKX0g/izwfOKPctr+21mZHkCZAwGI+3iswIhAN2EC744sWJVk/OXSf8FO7Ar5PGFey7oLUCfkJkQMHri"
+    XCTAssertTrue(DeviceKey.isSigned(Vouch.text(group, b.id), add, by: a.key))
+    XCTAssertFalse(DeviceKey.isSigned(Vouch.text(group, b.id), add, by: b.key))
+    XCTAssertFalse(DeviceKey.isSigned(Vouch.text(group, a.id), add, by: a.key))
+    XCTAssertTrue(DeviceKey.isSigned("skiff2|signal|\(group)|\(a.id)|\(b.id)|" + #"{"k":"hello","s":"test","v":2}"#, "MEQCICDFnTZnE+iDU1FCvVsHo9E/StiapQaif6KsuodouDLgAiAce8fKyaZM0hJe7q5aVd4XO+eVlRYdYnyF85hK3Iv3Rw==", by: a.key))
+    XCTAssertTrue(DeviceKey.isSigned("skiff2|release|mac|42|" + String(repeating: "ab", count: 32), "MEQCIFfQFPePfrXR5u/6awkLOrfWuZv8JUOo72A8vGWhOqPxAiAGTt/K5vYzdBCEIS0QpgOSPaf3PZbBCakGgiGX1Zoljg==", by: a.key))
+    let fresh = DeviceKey(), saved = try JSONDecoder().decode(DeviceKey.self, from: JSONEncoder().encode(fresh))
+    XCTAssertTrue(DeviceKey.isSigned("x", try saved.sign("x"), by: fresh.key))
+    XCTAssertNil(DeviceKey.id(of: "AAAA"))
+  }
+
+  func testPairingCodes() throws {
+    let text = "skiff2|wss://example.test|00112233445566778899aabbccddeeff|f2e579e7b14256fbdf2dce4d95c2e9d0|0123456789abcdef0123456789abcdef"
+    let code = try PairingCode(" \(text)\n")
+    XCTAssertEqual(code.text, text)
+    XCTAssertEqual(code.invite, "869a8cd7c30db73efa7f017fc99c92c2ef5fb4f1bf145ac615f4ddec2853464d")
+    XCTAssertEqual(code.proof(for: b.id), "2ea3f1d090468775123f99b22b830dc868fe3e4ee240e5759171aeab4593d669")
+    for bad in ["", "https://example.com", text.replacingOccurrences(of: "skiff2", with: "skiff3"), text.replacingOccurrences(of: "wss", with: "javascript"), text + "00", text.uppercased(), text.replacingOccurrences(of: ".test", with: ".test/")] {
+      XCTAssertThrowsError(try PairingCode(bad), bad)
+    }
+    XCTAssertThrowsError(try PairingCode("skiff1|wss://a|AAAA")) { XCTAssertTrue($0.localizedDescription.contains("older Skiff"), $0.localizedDescription) }
+  }
+
+  private func vouch(_ by: DeviceKey, for id: String) -> Vouch { Vouch(id: id, by: by.id, sig: try! by.sign(Vouch.text(group, id))) }
+
+  func testTrustFollowsSignedWordsOnly() {
+    let me = DeviceKey(P256.Signing.PrivateKey()), c = DeviceKey(P256.Signing.PrivateKey()), stranger = DeviceKey(P256.Signing.PrivateKey())
+    func list(_ devices: DeviceKey...) -> [String: String] { Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.key) }) }
+    var trust = Trust(inviter: a.id)
+    XCTAssertNil(trust.key(of: a.id), "nobody has shown the inviter's key yet")
+    // a vouches for b, b for c, in the wrong order. Nobody we trust vouches for the stranger.
+    let chain = [vouch(b, for: c.id), vouch(a, for: b.id), vouch(stranger, for: stranger.id), Vouch(id: stranger.id, by: a.id, sig: vouch(stranger, for: stranger.id).sig)]
+    trust.update(listed: list(me, a, b, c, stranger), adds: chain, me: (me.id, me.key), group: group)
+    XCTAssertEqual(Set(trust.trusted.keys), [a.id, b.id, c.id])
+    XCTAssertEqual(trust.key(of: a.id), a.key)
+
+    let before = trust
+    trust.update(listed: list(me, a, c), adds: chain, me: (me.id, me.key), group: group)
+    XCTAssertEqual(Set(trust.trusted.keys), [a.id, c.id], "b was removed")
+    trust.update(listed: list(me, a, b, c), adds: chain, me: (me.id, me.key), group: group)
+    XCTAssertNil(trust.key(of: b.id), "a removed device never comes back")
+
+    var late = before
+    late.update(listed: list(me, b, c, stranger), adds: chain + [vouch(a, for: stranger.id)], me: (me.id, me.key), group: group)
+    XCTAssertNotNil(late.key(of: stranger.id), "what a said before it was removed still counts for a device that was offline")
+    XCTAssertNil(late.key(of: a.id))
+
+    var swapped = Trust(inviter: a.id)
+    swapped.update(listed: [a.id: stranger.key, me.id: me.key], adds: [], me: (me.id, me.key), group: group)
+    XCTAssertNil(swapped.key(of: a.id), "a key that doesn't match its id is no key")
+
+    var signedIn = Trust(isUnconfirmed: true)
+    signedIn.update(listed: list(me, a, b), adds: [vouch(a, for: b.id), vouch(me, for: a.id)], me: (me.id, me.key), group: group)
+    XCTAssertEqual(signedIn, Trust(isUnconfirmed: true), "nobody counts before the user has compared the codes")
+    signedIn.confirm(a.id)
+    signedIn.update(listed: list(me, a, b, stranger), adds: [vouch(a, for: b.id)], me: (me.id, me.key), group: group)
+    XCTAssertEqual(Set(signedIn.trusted.keys), [a.id, b.id])
+    signedIn.drop(b.id)
+    signedIn.update(listed: list(me, a, b), adds: [vouch(a, for: b.id)], me: (me.id, me.key), group: group)
+    XCTAssertEqual(Set(signedIn.trusted.keys), [a.id], "removed here, even if the others don't know yet")
+  }
+
+  func testClipboardTextMustFitInOneMessage() {
+    XCTAssertTrue(Clipboard.fits(String(repeating: "a", count: 200_000)))
+    XCTAssertFalse(Clipboard.fits(String(repeating: "\t", count: 190_000)), "each takes two bytes on the way")
+  }
+
+  func testAClipboardOnlyComesWhenAskedFor() {
+    let link = MacLink(fleet: Fleet(folder: folder), mac: a.id)
+    var got: [String] = []
+    link.onClipboard = { text, _ in got.append(text) }
+    link.handle(Message(t: "clip", s: "unasked"))
+    link.askForClipboard()
+    link.handle(Message(t: "clip", s: "asked"))
+    link.handle(Message(t: "clip", s: "again"))
+    XCTAssertEqual(got, ["asked"])
+  }
+
+  func testOnlyOurOwnSentencesReachTheUser() async {
+    XCTAssertEqual(Problem("Ours.").plain("Other."), "Ours.")
+    XCTAssertEqual(URLError(.cannotConnectToHost).plain("Other."), "Other.")
+    let fleet = Fleet(folder: folder)
+    do { try await fleet.create(on: .init(url: "ws://localhost:1", setup: nil)); XCTFail("created") }
+    catch { XCTAssertTrue(error.localizedDescription.contains("internet connection"), error.localizedDescription) }
+  }
+
+  func testDisplaysKeepTheirOwnCoordinates() {
+    let main = Display(id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), scale: 2)
+    let left = Display(id: 2, name: "Left", frame: CGRect(x: -1920, y: -98, width: 1920, height: 1080), scale: 1)
+    XCTAssertEqual(left.global(x: 10, y: 20), CGPoint(x: -1910, y: -78))
+    XCTAssertEqual(left.global(x: 99_999, y: -5), CGPoint(x: -1, y: -98), "stays on this display")
+    XCTAssertEqual(left.global(x: .infinity, y: .nan), CGPoint(x: -1920, y: -98))
+    XCTAssertEqual(left.local(CGPoint(x: -1910, y: -78)), CGPoint(x: 10, y: 20))
+    XCTAssertEqual(left.local(CGRect(x: -1920, y: 0, width: 5, height: 6)), CGRect(x: 0, y: 98, width: 5, height: 6))
+    XCTAssertEqual(Display.pick(2, from: [main, left]), left)
+    XCTAssertEqual(Display.pick(3, from: [main, left]), main, "an unplugged display falls back to the main one")
+    XCTAssertNil(Display.pick(nil, from: []))
+  }
+
+  private var folder: URL!
+  override func setUpWithError() throws {
+    folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  }
+  override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
+
+  /// Sends what is given and returns the last answer.
+  private func receive(_ parts: [Any], drop: Bool = false) -> String {
+    let receiver = FileReceiver(folder: folder), done = expectation(description: "answered")
+    var answers: [String] = []
+    receiver.reply = { answers.append(String(decoding: $0, as: UTF8.self)) }
+    for part in parts { if let text = part as? String { receiver.take(Data(text.utf8), isBinary: false) } else { receiver.take(part as! Data, isBinary: true) } }
+    if drop { receiver.drop() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { done.fulfill() }
+    wait(for: [done], timeout: 5)
+    return answers.joined(separator: " ")
+  }
+  private var saved: [String] { try! FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() }
+
+  func testFilesArriveUnderSafeNamesAndNeverReplaceOthers() throws {
+    for name in ["a.txt", "../../a.txt"] { XCTAssertTrue(receive([#"{"k":"file","name":"\#(name)","size":4}"#, Data("he".utf8), Data("yo".utf8), #"{"k":"end"}"#]).contains("saved")) }
+    XCTAssertEqual(saved, ["a 2.txt", "a.txt"])
+    XCTAssertEqual(try String(contentsOf: folder.appending(path: "a 2.txt"), encoding: .utf8), "heyo")
+    XCTAssertNotNil(try folder.appending(path: "a.txt").resourceValues(forKeys: [.quarantinePropertiesKey]).quarantineProperties)
+    XCTAssertEqual(FileReceiver.safe("..\\.hidden:\u{7}x"), "hidden-x")
+    XCTAssertEqual(FileReceiver.safe("/"), "File")
+    XCTAssertEqual(FileReceiver.safe("..."), "File")
+    let long = FileReceiver.safe(String(repeating: "é", count: 300) + ".pdf")
+    XCTAssertTrue(long.utf8.count <= 200 && long.hasSuffix("é.pdf"), long)
+    XCTAssertTrue(receive([#"{"k":"file","name":"empty","size":0}"#, #"{"k":"end"}"#]).contains("saved"))
+  }
+
+  func testIncompleteFilesLeaveNothingBehind() {
+    let start = #"{"k":"file","name":"a","size":4}"#, end = #"{"k":"end"}"#
+    XCTAssertTrue(receive([start, Data([1]), end]).contains("Only a part"))
+    XCTAssertTrue(receive([start, Data([1, 2, 3, 4, 5]), Data([6]), end]).contains("changed while"))
+    XCTAssertEqual(receive([start, Data([1]), #"{"k":"cancel"}"#, end]), "")
+    XCTAssertEqual(receive([start, Data([1])], drop: true), "")
+    XCTAssertTrue(receive([#"{"k":"file","name":"a","size":9000000000000000}"#]).contains("space"))
+    XCTAssertEqual(saved, [])
+  }
+
+  func testSenderAndReceiverAgree() throws {
+    let source = folder.appending(path: "source.bin"), bytes = Data((0..<50_000).map { UInt8(truncatingIfNeeded: $0) }), done = expectation(description: "sent")
+    try bytes.write(to: source)
+    done.expectedFulfillmentCount = 2
+    let receiver = FileReceiver(folder: folder.appending(path: "in"))
+    let sender = FileSender { receiver.take($0, isBinary: $1); return true } waiting: { 0 }
+    receiver.reply = sender.received
+    var shares: [Double] = [], results: [String] = []
+    sender.send([source, folder]) { shares.append($1) } onDone: { results.append($0); done.fulfill() }
+    wait(for: [done], timeout: 5)
+    XCTAssertEqual(try Data(contentsOf: folder.appending(path: "in/source.bin")), bytes)
+    XCTAssertEqual(shares.last, 1)
+    XCTAssertTrue(results[1].contains("Compress"), results[1])
+  }
+
+  func testSoundSurvivesTheTripAndLatePacketsDoNot() {
+    let encoder = SoundEncoder(), decoder = SoundDecoder()
+    var at = 0, order = SoundOrder(), packets: [Data] = []
+    // Pieces that don't line up with 20 ms, as macOS delivers them.
+    for _ in 0..<40 { packets += encoder.encode(Sound.tone(from: &at, frames: 1024)) }
+    XCTAssertTrue((41...43).contains(packets.count), "\(packets.count)")
+    XCTAssertTrue(packets.allSatisfy { $0.count < 1200 }, "one packet must fit in one datagram")
+    let heard = packets.compactMap { order.take($0)?.sound }.compactMap(decoder.decode)
+    XCTAssertEqual(heard.count, packets.count)
+    let last = heard.last!, loudest = (0..<Int(last.frameLength)).map { abs(last.floatChannelData![0][$0]) }.max()!
+    XCTAssertEqual(loudest, 0.2, accuracy: 0.05)
+    XCTAssertNil(order.take(packets[3]), "late")
+    XCTAssertNil(order.take(packets.last!), "twice")
+    XCTAssertNil(order.take(Data([0, 0, 0])))
+    var wrapping = SoundOrder()
+    XCTAssertNotNil(wrapping.take(Data([255, 255, 255, 255, 1])))
+    XCTAssertEqual(wrapping.take(Data([0, 0, 0, 0, 1]))?.missing, 0, "the counter starts over after a few years")
+    XCTAssertEqual(wrapping.take(Data([0, 0, 0, 3, 1]))?.missing, 2)
+    XCTAssertNil(wrapping.take(Data([0, 0, 0, 2, 1])))
+    XCTAssertNotNil(wrapping.take(Data([0, 0, 8, 0, 1])))
+    XCTAssertEqual(wrapping.take(Data([0, 0, 0, 0, 1]))?.missing, 0, "the sound was switched off and on")
+  }
+
+  func testOnlyGenuineUpdatesReplaceTheApp() throws {
+    func app(_ place: String, id: String, build: Int) throws -> URL {
+      let app = folder.appending(path: "\(place)/Skiff.app")
+      try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+      try (["CFBundleIdentifier": id, "CFBundleVersion": String(build)] as NSDictionary).write(to: app.appending(path: "Contents/Info.plist"))
+      return app
+    }
+    func release(_ build: Int, _ app: URL, signedBy key: DeviceKey) throws -> (Release, URL) {
+      let zip = folder.appending(path: "\(UUID().uuidString).zip")
+      try Process.run(URL(filePath: "/usr/bin/ditto"), arguments: ["-c", "-k", "--keepParent", app.path, zip.path]).waitUntilExit()
+      let hash = hex(SHA256.hash(data: try Data(contentsOf: zip)))
+      return (Release(build: build, version: "2", url: "", sha256: hash, sig: try key.sign("skiff2|release|mac|\(build)|\(hash)")), zip)
+    }
+    let installed = try app("installed", id: "app.skiff.mac", build: 1)
+    func build() -> String? { NSDictionary(contentsOf: installed.appending(path: "Contents/Info.plist"))?["CFBundleVersion"] as? String }
+    let (forged, zip) = try release(2, app("new", id: "app.skiff.mac", build: 2), signedBy: b)
+    XCTAssertThrowsError(try forged.replace(installed, with: zip, key: a.key))
+    let (other, otherZip) = try release(2, app("other", id: "com.example", build: 2), signedBy: a)
+    XCTAssertThrowsError(try other.replace(installed, with: otherZip, key: a.key))
+    let (old, oldZip) = try release(3, app("old", id: "app.skiff.mac", build: 2), signedBy: a)
+    XCTAssertThrowsError(try old.replace(installed, with: oldZip, key: a.key), "an old app under a new number")
+    XCTAssertEqual(build(), "1")
+    let (real, realZip) = try release(2, app("new", id: "app.skiff.mac", build: 2), signedBy: a)
+    try real.replace(installed, with: realZip, key: a.key)
+    XCTAssertEqual(build(), "2")
+  }
+
+  func testAnAppInAReadOnlyPlaceSaysWhatToDo() async {
+    let release = Release(build: 2, version: "2", url: "/x", sha256: "", sig: "")
+    do { try await release.install(from: "ws://localhost:1", key: "", over: URL(filePath: "/System/Applications/Calculator.app")); XCTFail("installed") }
+    catch { XCTAssertTrue(error.localizedDescription.contains("Applications folder"), error.localizedDescription) }
   }
 
   func testCameraShowsEverythingThenFollowsThePointer() {
@@ -63,6 +273,8 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(event.flatMap { NSEvent(cgEvent: $0) }?.charactersIgnoringModifiers, "c")
     XCTAssertEqual(event?.flags.contains(.maskCommand), true)
     XCTAssertTrue(record { $0.key("nonsense", modifiers: []) }.isEmpty)
+    XCTAssertEqual("aQz1=§`".map { Input.place(of: $0, in: [:])?.code }, [0, 12, 6, 18, 24, 10, 50], "a layout without Latin letters")
+    XCTAssertEqual(Input.place(of: "q", in: ["q": (0, [])])?.code, 0, "French")
   }
 
   func testAnotherMacsKeysAreHeldAndReleased() {
@@ -90,6 +302,14 @@ final class CoreTests: XCTestCase {
     XCTAssertTrue([2, 3].contains(scrolled.reduce(0, +)), "\(scrolled)")
     XCTAssertEqual(events.suffix(3).map(\.type), [.mouseMoved, .otherMouseDown, .otherMouseUp])
     XCTAssertTrue(events.last!.flags.contains(.maskCommand))
+  }
+
+  func testTwoButtonsAtOnceAreBothReleased() {
+    let events = record { input in
+      for (name, isDown) in [("left", true), ("right", true), ("right", false), ("left", false)] { input.button(name, isDown: isDown, at: .zero, clicks: 1, number: nil) }
+      input.releaseAll()
+    }
+    XCTAssertEqual(events.map(\.type).filter { $0 != .mouseMoved }, [.leftMouseDown, .rightMouseDown, .rightMouseUp, .leftMouseUp])
   }
 
   func testLateMovesAreDroppedAndButtonsNeverStick() {
@@ -122,6 +342,23 @@ final class CoreTests: XCTestCase {
       (last, now) = (quality, now + 100)
     }
     XCTAssertEqual(pacer.nextQuality(pixels: pixels, now: now), Pacer.roughest, "a sharp, still picture costs nothing")
+  }
+
+  func testALongPasteDoesNotFreezeTheTerminal() {
+    let terminal = Terminal(), started = expectation(description: "started"), done = expectation(description: "echoed")
+    started.assertForOverFulfill = false; done.assertForOverFulfill = false
+    var output = Data()
+    terminal.attach(cols: 80, rows: 24) {
+      output += $0
+      let text = String(decoding: output, as: UTF8.self)
+      if text.contains("go=42") { started.fulfill() }
+      if text.contains("the end") { done.fulfill() }
+    }
+    terminal.write(Data("echo go=$((6*7)); cat\n".utf8))
+    wait(for: [started], timeout: 10)
+    terminal.write(Data((String(repeating: "a pasted line\n", count: 2_000) + "the end\n").utf8))
+    wait(for: [done], timeout: 10)
+    terminal.write(Data("\u{4}exit\n".utf8))
   }
 
   func testTerminalRunsCommandsAndReplays() {

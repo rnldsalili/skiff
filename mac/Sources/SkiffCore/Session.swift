@@ -1,40 +1,42 @@
 import AppKit
 import IOKit.pwr_mgt
 import WebRTC
+import os
 
 /// One connected device: a phone, a tablet or another Mac. Created on the main thread and closed there.
 final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
-  let id: String
+  /// Why it ended. The other device learns the reasons that are ours, so that it knows not to come back by itself.
+  enum End: String { case closed, lost, taken, ended, off, busy, update }
+
+  let id: String, controller: Fleet.Device
   private(set) var isConnected = false
-  var onChange: (_ ended: Bool) -> Void = { _ in }
+  var onConnected: () -> Void = {}
+  var onEnd: (End, _ wasConnected: Bool) -> Void = { _, _ in }
 
   private let signal: (Signal) -> Void
-  private let terminal: Terminal
-  private let pacer = Pacer(), input = Input()
-  private let work = DispatchQueue(label: "skiff.input", qos: .userInteractive)
+  private let terminal: Terminal, desk: Desk
+  private let pacer = Pacer(), input = Input(), files: FileReceiver
+  private let work = DispatchQueue(label: "app.skiff.input", qos: .userInteractive)
   private let factory: RTCPeerConnectionFactory
   private let feed: ScreenFeed
   private var peer: RTCPeerConnection!
-  private var control: RTCDataChannel!, pointer: RTCDataChannel!, shell: RTCDataChannel!
-  private var screen: Screen?
+  private var channels: [String: RTCDataChannel] = [:]
+  private var screen: Screen?, sound: Sound?
   private var displayAwake: Assertion?
-  private var size = CGSize.zero
+  private let shown = OSAllocatedUnfairLock<Display?>(initialState: nil) // set on the main thread, read by the input queue
   private var early: [RTCIceCandidate]? = [] // candidates that arrive before the answer
   private var isClosed = false
-  private let demo: (size: CGSize, start: (@escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void, post: (CGEvent) -> Void)?
+  private var isListening = false // only on the work queue
   private static let noConstraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 
-  init(
-    id: String, ice: [RTCIceServer], terminal: Terminal,
-    demo: (size: CGSize, start: (@escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void, post: (CGEvent) -> Void)?,
-    signal: @escaping (Signal) -> Void
-  ) {
-    (self.id, self.terminal, self.demo, self.signal) = (id, terminal, demo, signal)
+  init(id: String, controller: Fleet.Device, ice: [RTCIceServer], terminal: Terminal, desk: Desk, signal: @escaping (Signal) -> Void) {
+    (self.id, self.controller, self.terminal, self.desk, self.signal) = (id, controller, terminal, desk, signal)
     factory = RTCPeerConnectionFactory(encoderFactory: EncoderFactory(pacer: pacer), decoderFactory: nil)
     let source = factory.videoSource(forScreenCast: true)
     feed = ScreenFeed(output: source, pacer: pacer)
+    files = FileReceiver(folder: desk.downloads)
     super.init()
-    if let demo { input.post = demo.post }
+    input.post = desk.post
 
     let config = RTCConfiguration()
     config.sdpSemantics = .unifiedPlan
@@ -52,21 +54,22 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     }
     _ = peer.setBweMinBitrateBps(100_000, currentBitrateBps: 1_500_000, maxBitrateBps: 40_000_000)
     let loose = RTCDataChannelConfiguration()
-    loose.isOrdered = false; loose.maxRetransmits = 0 // a late pointer position is worthless
-    control = peer.dataChannel(forLabel: "control", configuration: RTCDataChannelConfiguration())
-    pointer = peer.dataChannel(forLabel: "pointer", configuration: loose)
-    shell = peer.dataChannel(forLabel: "terminal", configuration: RTCDataChannelConfiguration())
-    for channel in [control, pointer, shell] { channel?.delegate = self }
+    loose.isOrdered = false; loose.maxRetransmits = 0 // a late pointer position or piece of sound is worthless
+    for (label, config) in [("control", RTCDataChannelConfiguration()), ("pointer", loose), ("terminal", RTCDataChannelConfiguration()), ("sound", loose), ("files", RTCDataChannelConfiguration())] {
+      channels[label] = peer.dataChannel(forLabel: label, configuration: config)
+    }
+    channels.values.forEach { $0.delegate = self }
+    files.reply = { [weak shell = channels["files"]] in _ = shell?.sendData(RTCDataBuffer(data: $0, isBinary: false)) }
   }
 
   func offer() {
     peer.offer(for: Self.noConstraints) { [weak self] offer, _ in
       guard let self, let offer else { return }
       peer.setLocalDescription(offer) { _ in }
-      signal(Signal(k: "offer", s: id, sdp: offer.sdp))
+      signal(Signal(k: "offer", s: id, v: Fleet.version, sdp: offer.sdp))
     }
     // A device that said hello and then vanished should not hold this open.
-    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in if self?.isConnected == false { self?.close() } }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in if self?.isConnected == false { self?.end(.lost) } }
   }
 
   func received(_ message: Signal) {
@@ -84,52 +87,89 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     }
   }
 
-  func close() {
+  func end(_ why: End) {
     guard !isClosed else { return }
     isClosed = true
+    let wasConnected = isConnected
     isConnected = false
+    if why != .closed, why != .lost { // both ways, because the direct line may be gone already
+      say(Message(t: "bye", s: why.rawValue))
+      signal(Signal(k: "bye", s: id, why: why.rawValue))
+    }
     MainActor.assumeIsolated { screen?.stop() }
+    sound?.stop()
     feed.stop()
+    files.drop()
     terminal.detach()
     work.async { [input] in input.releaseAll() }
-    peer.close()
+    channels.values.forEach { $0.delegate = nil }
     displayAwake = nil
-    onChange(true)
+    // Closing right away would lose the goodbye.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [peer, feed, factory] in peer?.close(); _ = (feed, factory) }
+    onEnd(why, wasConnected)
   }
 
-  /// Runs when the other device says it is listening. Anything sent before that can get lost.
+  /// Runs on the first message, which the other device sends once it is listening. So nothing works before this Mac shows who is connected.
   private func opened() {
     guard !isClosed, !isConnected else { return }
     isConnected = true
     var activity = IOPMAssertionID(0)
     IOPMAssertionDeclareUserActivity("Skiff remote control" as CFString, kIOPMUserActiveLocal, &activity) // wakes the display
     displayAwake = Assertion(kIOPMAssertionTypePreventUserIdleDisplaySleep)
-    if let demo {
-      sized(demo.size, 2)
-      demo.start { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
-    } else {
-      screen = Screen { [weak self] in self?.sized($0, $1) } onImage: { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
-      MainActor.assumeIsolated { screen?.start() }
-      if !AXIsProcessTrusted() { say(Message(t: "note", s: "Allow Skiff under Accessibility on your Mac to control it.")) }
-      if !CGPreflightScreenCaptureAccess() { say(Message(t: "note", s: "Allow Skiff under Screen Recording on your Mac to see it.")) }
-    }
-    onChange(false)
+    if desk.demo == nil {
+      let screen = Screen { [weak self] in self?.show($0, of: $1) } onImage: { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
+      self.screen = screen
+      MainActor.assumeIsolated { screen.start() }
+      if !AXIsProcessTrusted() { note("To control your Mac, allow Skiff on it under System Settings > Privacy & Security > Accessibility.") }
+      if !CGPreflightScreenCaptureAccess() { note("To see your Mac’s screen, allow Skiff on it under System Settings > Privacy & Security > Screen & System Audio Recording.") }
+    } else { choose(nil) }
+    onConnected()
   }
 
-  private func sized(_ size: CGSize, _ scale: Double) {
-    self.size = size
-    let cursor = CGEvent(source: nil)?.location ?? .zero
-    say(Message(t: "screen", x: cursor.x, y: cursor.y, w: size.width, h: size.height, pw: Int(size.width * scale)))
+  private func choose(_ id: Int?) {
+    guard let demo = desk.demo else { return MainActor.assumeIsolated { screen?.choose(id) } }
+    guard let display = Display.pick(id, from: demo.displays) else { return }
+    show(display, of: demo.displays)
+    demo.start(display.id) { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
+  }
+
+  /// Main thread. The capture has moved to this display, or its size or neighbours changed.
+  private func show(_ display: Display, of all: [Display]) {
+    shown.withLock { $0 = display }
+    let cursor = display.local(CGEvent(source: nil)?.location ?? .zero)
+    say(Message(t: "displays", n: display.id, d: all.map { .init(n: $0.id, s: $0.name, w: $0.frame.width, h: $0.frame.height) }))
+    say(Message(t: "screen", x: cursor.x, y: cursor.y, w: display.frame.width, h: display.frame.height, pw: Int(display.frame.width * display.scale)))
   }
 
   private func say(_ message: Message) {
     guard let data = try? JSONEncoder().encode(message) else { return }
     if trace { print("  say", String(decoding: data, as: UTF8.self)) }
-    control.sendData(RTCDataBuffer(data: data, isBinary: false))
+    channels["control"]?.sendData(RTCDataBuffer(data: data, isBinary: false))
+  }
+
+  private func note(_ text: String) { say(Message(t: "note", s: text)) }
+
+  private func switchSound(_ isOn: Bool) {
+    sound?.stop()
+    sound = nil
+    guard isOn, !isClosed, let channel = channels["sound"] else { return }
+    let sound = Sound(isTone: desk.demo != nil) { packet in
+      if channel.readyState == .open, channel.bufferedAmount < 16_384 { channel.sendData(RTCDataBuffer(data: packet, isBinary: true)) }
+    } onFailure: { [weak self] in self?.note("Your Mac’s sound isn’t available. On your Mac, check that Skiff is allowed under System Settings > Privacy & Security > Screen & System Audio Recording.") }
+    self.sound = sound
+    sound.start()
+  }
+
+  private func sendClipboard() {
+    guard let text = desk.clipboard.string(forType: .string), !text.isEmpty else { return note("There’s no copied text on your Mac. Copy some there first.") }
+    guard Clipboard.fits(text) else { return note("The text copied on your Mac is too long to send. Copy a shorter part.") }
+    say(Message(t: "clip", s: text, on: Clipboard.isSecret(desk.clipboard)))
   }
 
   private func handle(_ m: Message) {
-    let point = CGPoint(x: min(max(m.x ?? 0, 0), max(size.width - 1, 0)), y: min(max(m.y ?? 0, 0), max(size.height - 1, 0)))
+    let display = shown.withLock { $0 }
+    let point = display?.global(x: m.x ?? 0, y: m.y ?? 0) ?? .zero
+    func cells(_ size: Double?, _ usual: Double) -> Int { Int(min(max(size ?? usual, 0), 1000)) }
     switch m.t {
     case "move": input.move(to: point, number: m.n)
     case "down", "up": input.button(m.b, isDown: m.t == "down", at: point, clicks: m.c ?? 1, modifiers: m.m ?? [], number: m.n)
@@ -137,7 +177,6 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     case "text": input.type(m.s ?? "")
     case "key": input.key(m.s ?? "", modifiers: m.m ?? [])
     case "code": if let code = m.c.flatMap(CGKeyCode.init(exactly:)) { input.key(code: code, isDown: m.on == true, modifiers: m.m ?? []) }
-    case "ready": DispatchQueue.main.async { [weak self] in self?.opened() }
     case "ping": say(Message(t: "pong", at: m.at))
     case "view":
       if let n = m.n, let x = m.x, let y = m.y, let w = m.w, let h = m.h, let pw = m.pw, let ph = m.ph {
@@ -145,21 +184,29 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       }
     case "fit":
       DispatchQueue.main.async { [self] in
-        let frame = demo != nil ? CGRect(x: 60, y: 142, width: 400, height: 400 / (m.w ?? 1)) : MainActor.assumeIsolated { input.fitWindow(aspect: m.w ?? 0) }
+        guard let display else { return }
+        let frame = desk.demo != nil ? CGRect(x: 60, y: 142, width: 400, height: 400 / (m.w ?? 1))
+          : MainActor.assumeIsolated { input.fitWindow(aspect: m.w ?? 0, on: display.id) }.map(display.local)
         if let frame { say(Message(t: "window", x: frame.minX, y: frame.minY, w: frame.width, h: frame.height)) }
-        else { say(Message(t: "note", s: "This window can't be resized.")) }
+        else { note("The size of this window can’t be changed.") }
       }
     case "terminal":
       let isOpen = m.on == true
       feed.setPaused(isOpen) // nobody is looking at the video
       guard isOpen else { return terminal.detach() }
-      terminal.attach(cols: Int(m.w ?? 80), rows: Int(m.h ?? 24)) { [weak shell] data in
+      terminal.attach(cols: cells(m.w, 80), rows: cells(m.h, 24)) { [weak shell = channels["terminal"]] data in
         for start in stride(from: 0, to: data.count, by: 16384) {
           while let shell, shell.readyState == .open, shell.bufferedAmount > 262_144 { usleep(10_000) }
           shell?.sendData(RTCDataBuffer(data: data.dropFirst(start).prefix(16384), isBinary: true))
         }
       }
-    case "resize": terminal.resize(cols: Int(m.w ?? 80), rows: Int(m.h ?? 24))
+    case "resize": terminal.resize(cols: cells(m.w, 80), rows: cells(m.h, 24))
+    case "display": DispatchQueue.main.async { [weak self] in self?.choose(m.n) }
+    case "do": if m.s == "mission" { DispatchQueue.main.async(execute: desk.mission) } else if m.s == "lock" { desk.lock() }
+    case "getclip": DispatchQueue.main.async { [weak self] in self?.sendClipboard() }
+    case "clip": if let text = m.s { DispatchQueue.main.async { [desk] in Clipboard.put(text, on: desk.clipboard) } }
+    case "sound": DispatchQueue.main.async { [weak self] in self?.switchSound(m.on == true) }
+    case "bye": DispatchQueue.main.async { [weak self] in self?.end(.closed) }
     default: break
     }
   }
@@ -167,16 +214,22 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   // MARK: WebRTC callbacks, on its own threads
 
   func dataChannel(_ channel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
-    if channel.label == "terminal" { return terminal.write(buffer.data) }
-    guard let message = try? JSONDecoder().decode(Message.self, from: buffer.data) else { return }
-    if trace { print("  got", String(decoding: buffer.data, as: UTF8.self)) }
-    work.async { [weak self] in self?.handle(message) }
+    work.async { [weak self] in
+      guard let self else { return }
+      if !isListening { DispatchQueue.main.sync { self.opened(); self.isListening = self.isConnected } }
+      guard isListening else { return }
+      if channel.label == "terminal" { return terminal.write(buffer.data) }
+      if channel.label == "files" { return files.take(buffer.data, isBinary: buffer.isBinary) }
+      guard let message = try? JSONDecoder().decode(Message.self, from: buffer.data) else { return }
+      if trace { print("  got", String(decoding: buffer.data, as: UTF8.self)) }
+      handle(message)
+    }
   }
 
   func dataChannelDidChangeState(_ channel: RTCDataChannel) {
     if trace { print("  channel", channel.label, channel.channelId, channel.readyState.rawValue) }
     guard channel.label == "control" else { return }
-    if channel.readyState == .closed { DispatchQueue.main.async { [weak self] in self?.close() } }
+    if channel.readyState == .closed { DispatchQueue.main.async { [weak self] in self?.end(.lost) } }
   }
 
   func peerConnection(_ peer: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
@@ -184,7 +237,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   }
 
   func peerConnection(_ peer: RTCPeerConnection, didChange state: RTCPeerConnectionState) {
-    if state == .failed || state == .closed { DispatchQueue.main.async { [weak self] in self?.close() } }
+    if state == .failed || state == .closed { DispatchQueue.main.async { [weak self] in self?.end(.lost) } }
   }
 
   func peerConnection(_ peer: RTCPeerConnection, didChange state: RTCSignalingState) {}

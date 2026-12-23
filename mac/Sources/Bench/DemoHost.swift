@@ -1,33 +1,44 @@
 import AppKit
 import SkiffCore
 
-/// `Bench host <url> <secret in base64>`: the real host with a made-up desktop. Clicks and typing never reach this Mac, but opening the terminal starts a real shell on it.
-func runDemoHost() -> Never {
-  let host = SkiffHost(pairing: Pairing(url: CommandLine.arguments[2], secret: Data(base64Encoded: CommandLine.arguments[3])!))
-  let points = CGSize(width: 1512, height: 982)
+/// `Bench host <url> <setup secret> <folder>`: the real host with two made-up displays, a test tone, and its own clipboard and Downloads folder.
+/// Clicks and typing never reach this Mac, but opening the terminal starts a real shell on it.
+/// It prints a new pairing code whenever the last one is used up. Commands on stdin: disconnect, off, on, approve, remove (every other device), clip <text>.
+func runDemoHost(url: String, setup: String, folder: URL) -> Never {
+  let displays = [
+    Display(id: 1, name: "Built-in Display", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), scale: 2),
+    Display(id: 2, name: "Studio Display", frame: CGRect(x: 1512, y: -200, width: 1280, height: 720), scale: 2),
+  ]
   let queue = DispatchQueue(label: "demo")
-  var show: ((CVPixelBuffer, Double, [CGRect]?) -> Void)?
+  var shown = displays[0], show: ((CVPixelBuffer, Double, [CGRect]?) -> Void)?
   var typed = "", log = "waiting for input", pointer = CGPoint.zero, scrolled = 0.0
   func draw() {
+    let points = shown.frame.size, (width, height) = (Int(points.width * 2), Int(points.height * 2)), isFirst = shown.id == 1
     var p: CVPixelBuffer?
-    CVPixelBufferCreate(nil, 3024, 1964, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &p)
+    CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &p)
     CVPixelBufferLockBaseAddress(p!, []); defer { CVPixelBufferUnlockBaseAddress(p!, []) }
-    let c = CGContext(data: CVPixelBufferGetBaseAddress(p!), width: 3024, height: 1964, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(p!), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+    let c = CGContext(data: CVPixelBufferGetBaseAddress(p!), width: width, height: height, bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(p!), space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
     c.scaleBy(x: 2, y: 2)
-    c.setFillColor(CGColor(red: 0.13, green: 0.22, blue: 0.33, alpha: 1)); c.fill(CGRect(origin: .zero, size: points))
-    c.setFillColor(CGColor(gray: 0.97, alpha: 1)); c.fill(CGRect(x: 60, y: 60, width: 1000, height: 780))
+    c.setFillColor(isFirst ? CGColor(red: 0.13, green: 0.22, blue: 0.33, alpha: 1) : CGColor(red: 0.35, green: 0.16, blue: 0.3, alpha: 1)); c.fill(CGRect(origin: .zero, size: points))
+    let page = CGRect(x: 60, y: 60, width: points.width - 512, height: points.height - 202)
+    c.setFillColor(CGColor(gray: 0.97, alpha: 1)); c.fill(page)
     func text(_ s: String, _ x: Double, _ y: Double, _ size: Double, _ color: NSColor) {
       c.textPosition = CGPoint(x: x, y: points.height - y)
       CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: size), .foregroundColor: color])), c)
     }
-    text("Skiff test desktop", 60, 50, 24, .white)
-    for i in 0..<48 { let row = i + Int(scrolled / 16); text("\(row)  The quick brown fox jumps over the lazy dog, line \(row * 7919 % 1000).", 80, 170 + Double(i) * 15.5, 12, i % 5 == 0 ? .systemBlue : .black) }
-    text("typed: \(typed)", 1090, 200, 18, .white); text(log, 1090, 240, 14, .white)
-    for (i, color) in [NSColor.systemRed, .systemGreen, .systemBlue, .systemYellow].enumerated() { c.setFillColor(color.cgColor); c.fill(CGRect(x: 1090 + i * 90, y: 500, width: 80, height: 80)) }
-    c.setStrokeColor(NSColor.systemPink.cgColor); c.setLineWidth(3); c.strokeEllipse(in: CGRect(x: pointer.x - 12, y: points.height - pointer.y - 12, width: 24, height: 24))
+    text("Skiff test desktop, \(shown.name)", 60, 50, 24, .white)
+    for i in 0..<Int((page.height - 30) / 15.5) { let row = i + Int(scrolled / 16); text("\(row)  The quick brown fox jumps over the lazy dog, line \(row * 7919 % 1000).", 80, 170 + Double(i) * 15.5, 12, i % 5 == 0 ? .systemBlue : .black) }
+    let side = page.maxX + 30
+    text("typed: \(typed)", side, 200, 18, .white); text(log, side, 240, 14, .white)
+    for (i, color) in [NSColor.systemRed, .systemGreen, .systemBlue, .systemYellow].enumerated() { c.setFillColor(color.cgColor); c.fill(CGRect(x: side + Double(i) * 90, y: points.height - 482, width: 80, height: 80)) }
+    let spot = CGPoint(x: pointer.x - shown.frame.minX, y: points.height - pointer.y + shown.frame.minY)
+    c.setStrokeColor(NSColor.systemPink.cgColor); c.setLineWidth(3); c.strokeEllipse(in: CGRect(x: spot.x - 12, y: spot.y - 12, width: 24, height: 24))
     show?(p!, 2, nil)
   }
-  host.demo = (points, { callback in queue.async { show = callback; draw() } }, { event in
+
+  let fleet = Fleet(folder: folder), host = SkiffHost(fleet: fleet)
+  host.desk.demo = .init(displays: displays) { id, callback in queue.async { (shown, show) = (displays.first { $0.id == id }!, callback); draw() } }
+  host.desk.post = { event in
     let copy = event.type, at = event.location, clicks = event.getIntegerValueField(.mouseEventClickState)
     let dy = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1), flags = event.flags.rawValue & 0x1e0000
     let characters = copy == .keyDown ? NSEvent(cgEvent: event)?.characters ?? "" : ""
@@ -37,9 +48,43 @@ func runDemoHost() -> Never {
       if copy != .keyUp && copy != .mouseMoved { log = "event \(copy.rawValue) at \(Int(at.x)),\(Int(at.y)) clicks \(clicks) flags \(String(flags, radix: 16))"; print(log, characters.debugDescription, "dy", dy) }
       draw()
     }
-  })
+  }
+  let clipboard = NSPasteboard(name: .init("app.skiff.demo.\(ProcessInfo.processInfo.processIdentifier)"))
+  host.desk.clipboard = clipboard
+  host.desk.downloads = folder.appending(path: "Downloads")
+  host.desk.lock = { print("lock") }
+  host.desk.mission = { print("mission") }
+  host.locksAfterwards = true
+  host.patience = 5
   host.onState = { print("state", $0) }
-  host.start()
+  host.onConnected = { print("connected", $0) }
+
+  func invite() { if let code = fleet.openInvite() { print("code", code.text) } }
+  fleet.onJoined = { print("joined", $0); invite() }
+  var changes = clipboard.changeCount, isInviting = false
+  Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in
+    if !isInviting, fleet.isOnline { isInviting = true; invite() }
+    if clipboard.changeCount != changes { changes = clipboard.changeCount; print("clipboard", clipboard.string(forType: .string) ?? "") }
+  }
+  Timer.scheduledTimer(withTimeInterval: 540, repeats: true) { _ in invite() }
+  Thread.detachNewThread {
+    while let line = readLine() {
+      DispatchQueue.main.async {
+        switch line {
+        case "disconnect": host.disconnect()
+        case "off": host.stop()
+        case "on": host.start()
+        case "approve": fleet.requests.forEach { fleet.approve($0.id) }
+        case "remove": fleet.devices.forEach { fleet.remove($0.id) }
+        default: if line.hasPrefix("clip ") { Clipboard.put(String(line.dropFirst(5)), on: clipboard); changes = clipboard.changeCount }
+        }
+      }
+    }
+  }
+  Task {
+    do { try await fleet.create(on: .init(url: url, setup: setup)) } catch { print("couldn’t create a group:", error.localizedDescription); exit(1) }
+    host.start()
+  }
   NSApplication.shared.setActivationPolicy(.prohibited)
   NSApplication.shared.run()
   exit(0)

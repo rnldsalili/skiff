@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skiff</title>
+<meta name="description" content="Control your Mac from an Android phone or tablet, or from another Mac.">
+<link rel="icon" href="boat.svg">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" type="module"></script>
+
+<header class="sky">
+  <nav class="wide"><a href="/">Skiff</a> <a href="/account">Account</a></nav>
+  <div class="wide hero">
+    <h1>Your Mac, from wherever you are</h1>
+    <p>See and control it from an Android phone or tablet, or from another Mac.</p>
+  </div>
+  <div class="wave far"></div>
+  <div class="wide"><img class="boat" src="boat.svg" alt=""></div>
+  <div class="wave middle"></div>
+  <div class="wave near"></div>
+</header>
+
+<main class="wide">
+  <section id="downloads" aria-labelledby="get" hidden>
+    <h2 id="get">Get Skiff</h2>
+    <div class="row">
+      <a class="button" id="mac" download hidden>Download for Mac</a>
+      <a class="button" id="android" download hidden>Download for Android</a>
+    </div>
+    <p class="small" id="versions"></p>
+  </section>
+  <section id="private" hidden>
+    <h2>This Skiff is private</h2>
+    <p>It connects the devices of its owner. Only they can create an account here.</p>
+  </section>
+  <div class="split">
+    <section>
+      <h2>Start</h2>
+      <ol>
+        <li>Move Skiff to the Applications folder of the Mac you want to control, and open it there. The first time, macOS blocks it: choose <b>Open Anyway</b> under System Settings &gt; Privacy &amp; Security.</li>
+        <li>Click the sailboat in the menu bar, turn on <b>Allow This Mac to Be Controlled</b>, and allow what macOS asks for.</li>
+        <li>Choose <b>Pair a Device</b> and scan the code with Skiff on your phone or tablet. On another Mac, paste the code instead.</li>
+      </ol>
+    </section>
+    <section>
+      <h2>What you can do</h2>
+      <ul>
+        <li>Use your touchscreen like the Mac’s trackpad, and type with its shortcuts.</li>
+        <li>Type commands in a terminal that keeps running when your connection drops.</li>
+        <li>Share the clipboard, send files and hear the Mac’s sound.</li>
+        <li>Switch between your Macs, and see which are online.</li>
+      </ul>
+    </section>
+  </div>
+  <section>
+    <h2>Only your devices</h2>
+    <p>Every new device needs your approval on one you already use. Your screen, typing, files and sound are encrypted on the way, and only your own devices can read them. Skiff’s service can’t. <a href="/privacy">What it does know</a></p>
+  </section>
+</main>
+<footer class="wide small"><a href="/account">Account</a> <a href="/privacy">Privacy</a></footer>
+</html>

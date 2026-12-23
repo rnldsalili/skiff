@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Account – Skiff</title>
+<link rel="icon" href="boat.svg">
+<link rel="stylesheet" href="style.css">
+<script src="account.js" type="module"></script>
+
+<header class="sky low">
+  <nav class="wide"><a href="/">Skiff</a></nav>
+  <div class="wide hero">
+    <h1 id="title" tabindex="-1">Your account</h1>
+    <p id="lead">See your devices, and remove one you lost.</p>
+    <p id="problem" class="warning" role="alert" hidden></p>
+    <noscript><p class="warning">This page needs JavaScript.</p></noscript>
+  </div>
+  <div class="wave far"></div><div class="wave middle"></div><div class="wave near"></div>
+</header>
+
+<main class="wide">
+  <section id="check" class="panel" hidden>
+    <h2 id="name"></h2>
+    <p>Go on only if you just pressed Sign In in Skiff on this device yourself.</p>
+  </section>
+
+  <section id="signin" hidden>
+    <div class="row"><button id="use">Sign in with a passkey</button></div>
+    <p class="small" id="nopasskey">A passkey is your fingerprint, face or screen lock instead of a password. Don’t have one yet? Open the account page from Skiff on a device you already use, and add it there.</p>
+  </section>
+
+  <section id="devices" hidden>
+    <h2>Devices</h2>
+    <ul class="list" id="devicelist"></ul>
+  </section>
+  <section id="passkeys" hidden>
+    <h2>Passkeys</h2>
+    <p>A passkey is your fingerprint, face or screen lock instead of a password. With one you can sign in here when you don’t have your devices, and add a new device. A passkey alone never controls a Mac.</p>
+    <ul class="list" id="passkeylist"></ul>
+    <div class="row"><button id="add">Add a passkey</button></div>
+  </section>
+  <section id="delete" hidden>
+    <h2>Delete the account</h2>
+    <p>This disconnects all your devices and deletes everything that Skiff’s service knows about them. To use Skiff again, you start from the beginning.</p>
+    <button id="ask" class="quiet">Delete account…</button>
+    <form id="confirm" hidden>
+      <label>Type “delete” to confirm <input id="word" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <div class="row"><button class="danger" id="really" disabled>Delete account</button> <button type="button" class="quiet" id="keep">Keep it</button></div>
+    </form>
+  </section>
+</main>
+<footer class="wide small"><a href="/privacy">Privacy</a></footer>
+</html>

@@ -3,6 +3,19 @@
   "name": "skiff-signal",
   "main": "src/index.js",
   "compatibility_date": "2026-12-01",
-  "durable_objects": { "bindings": [{ "name": "SIGNAL", "class_name": "Signal" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Signal"] }]
+  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": ["/v2/*"] },
+  "durable_objects": {
+    "bindings": [
+      { "name": "GROUP", "class_name": "Group" },
+      { "name": "DIRECTORY", "class_name": "Directory" }
+    ]
+  },
+  "ratelimits": [
+    { "name": "LIMIT", "namespace_id": "1", "simple": { "limit": 30, "period": 60 } },
+    { "name": "READS", "namespace_id": "2", "simple": { "limit": 240, "period": 60 } }
+  ],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Signal"] },
+    { "tag": "v2", "deleted_classes": ["Signal"], "new_sqlite_classes": ["Group", "Directory"] }
+  ]
 }

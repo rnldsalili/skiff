@@ -1,12 +1,17 @@
 // Runs both ends of a session through a simulated bad network and reports delay, frame gaps and sharpness.
 // Usage: Bench <kbps> <round trip ms> <loss %> [builtin]
+// `Bench host`, `Bench control` and `Bench devices` try everything through a Worker, see DemoHost.swift, Control.swift and Devices.swift.
 import AppKit
 import SkiffCore
 import WebRTC
 
 setvbuf(stdout, nil, _IOLBF, 0)
 let arguments = CommandLine.arguments
-if arguments.dropFirst().first == "host" { runDemoHost() }
+if arguments.count > 4 {
+  if arguments[1] == "host" { runDemoHost(url: arguments[2], setup: arguments[3], folder: URL(filePath: arguments[4])) }
+  if arguments[1] == "devices" { await runDevices(url: arguments[2], setup: arguments[3], folder: URL(filePath: arguments[4])) }
+  if arguments[1] == "control" { await runControl(code: arguments[2], folder: URL(filePath: arguments[3]), hostFolder: URL(filePath: arguments[4]), hold: arguments.contains("hold")) }
+}
 let kbps = Double(arguments[1])!, roundTrip = Double(arguments[2])!, loss = Double(arguments[3])! / 100
 let builtin = arguments.contains("builtin")
 let (W, H) = (1080, 2280)
@@ -114,7 +119,7 @@ func screen(_ id: Int, side: Int, scroll: Int, typed: Int) -> CVPixelBuffer {
   return p!
 }
 
-RTCInitFieldTrialDictionary(["WebRTC-ForcePlayoutDelay": "min_ms:0,max_ms:0"])
+_ = webRTCSettings
 let pacer = Pacer()
 let factory = builtin
   ? RTCPeerConnectionFactory(encoderFactory: RTCVideoEncoderFactoryH264(), decoderFactory: RTCVideoDecoderFactoryH264())

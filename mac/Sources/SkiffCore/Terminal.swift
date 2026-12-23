@@ -2,7 +2,8 @@ import Foundation
 
 /// One login shell that outlives connections, so a dropped connection never kills running work.
 final class Terminal {
-  private let queue = DispatchQueue(label: "skiff.terminal")
+  private let queue = DispatchQueue(label: "app.skiff.terminal")
+  private let writing = DispatchQueue(label: "app.skiff.typing") // a shell that waits for us to read takes no input, so this must not hold up reading
   private var master: Int32 = -1, reader: DispatchSourceRead?
   private var recent = Data() // replayed when the other device comes back
   private var send: ((Data) -> Void)?
@@ -21,12 +22,14 @@ final class Terminal {
   func resize(cols: Int, rows: Int) { queue.async { self.resizeNow(cols, rows) } }
 
   func write(_ data: Data) {
-    queue.async { [self] in
-      guard master >= 0 else { return }
+    writing.async { [self] in
+      let shell = queue.sync { dup(master) } // ours, so it can't close and turn into another file while we write
+      guard shell >= 0 else { return }
+      defer { close(shell) }
       data.withUnsafeBytes { bytes in
         var at = 0
         while at < bytes.count {
-          let count = Darwin.write(master, bytes.baseAddress! + at, bytes.count - at)
+          let count = Darwin.write(shell, bytes.baseAddress! + at, bytes.count - at)
           if count > 0 { at += count } else if errno != EINTR { return }
         }
       }

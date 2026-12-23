@@ -3,28 +3,43 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Only publish.sh sets these. Without them this is a personal build: no sign-in, no updates, and this computer's debug key.
+fun env(name: String) = System.getenv(name).orEmpty()
+val isPublished = env("SKIFF_SERVER").isNotEmpty()
+
 android {
-    namespace = "dev.skiff"
+    namespace = "app.skiff"
     compileSdk = 37
     defaultConfig {
-        applicationId = "dev.skiff"
+        applicationId = "app.skiff"
         minSdk = 30 // Android 11: first version with low-latency decoding
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = env("SKIFF_BUILD").toIntOrNull() ?: 1
+        versionName = env("SKIFF_VERSION").ifEmpty { "1.0" }
+        for (name in listOf("SERVER", "RELEASE_KEY")) buildConfigField("String", name, "\"${env("SKIFF_$name")}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += "arm64-v8a" }
     }
+    signingConfigs {
+        if (env("SKIFF_KEYSTORE").isNotEmpty()) create("published") {
+            storeFile = file(env("SKIFF_KEYSTORE"))
+            storePassword = env("SKIFF_KEYSTORE_PASSWORD")
+            keyAlias = "skiff"
+            keyPassword = env("SKIFF_KEYSTORE_PASSWORD")
+        }
+    }
+    if (isPublished) sourceSets["release"].manifest.srcFile("src/published/AndroidManifest.xml")
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // this computer's debug key, so a build from another computer can't update the installed app
-            signingConfig = signingConfigs.getByName("debug")
+            // With the debug key, a build from another computer can't update the installed app.
+            signingConfig = signingConfigs.findByName("published") ?: signingConfigs.getByName("debug")
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    lint { disable += "InvalidFragmentVersionForActivityResult" } // the code scanner brings an old Fragment library, and this app has no fragments
 }
 
 dependencies {

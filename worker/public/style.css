@@ -1,0 +1,70 @@
+@font-face { font-family: Jost; src: url(jost.ttf); font-weight: 400 600; font-display: swap }
+
+:root {
+  color-scheme: light dark;
+  --sail: #fffbf2; --hull: #f0592b; --ink: #0a2a3b;
+  --sky: light-dark(#cbe4ec, #0b1c29); --text: light-dark(#0a2a3b, #e3eef2); --warning: light-dark(#9e2a0a, #ffb59c);
+  --far: light-dark(#6bb0c7, #1f4d64); --middle: light-dark(#2a7a9e, #173d51); --near: light-dark(#0b4f74, #0e2a3a);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; background: var(--near); color: var(--sail); font: 400 18px/1.45 Jost, system-ui, sans-serif; overflow-wrap: break-word }
+h1 { margin: 0; font-size: clamp(38px, 7vw, 64px); line-height: 1.05; letter-spacing: -0.02em; font-weight: 600; text-wrap: balance }
+h2 { margin: 0 0 12px; font-size: 26px; line-height: 1.2; font-weight: 600 }
+p { margin: 0 0 14px; max-width: 34em }
+a { color: inherit; text-underline-offset: 3px }
+:focus-visible { outline: 3px solid var(--hull); outline-offset: 3px }
+
+/* The sky, with the boat between the far and the near waves. */
+.sky { position: relative; overflow: hidden; background: var(--sky); color: var(--text); --shore: 116px; padding-bottom: var(--shore) }
+.sky :focus-visible { outline-color: var(--text) }
+.wide { position: relative; width: min(100% - 40px, 1000px); margin-inline: auto }
+nav { display: flex; gap: 22px; align-items: baseline; padding-block: 20px; font-weight: 500 }
+nav a { text-decoration: none }
+nav a:hover { text-decoration: underline }
+nav a:first-child { margin-right: auto; font-size: 24px; font-weight: 600 }
+.hero { display: grid; gap: 18px; align-content: center; padding-block: clamp(20px, 5vw, 64px) 210px }
+.hero p { margin: 0; font-size: 21px; line-height: 1.4 }
+.low .hero { padding-block: 18px 60px }
+.warning { color: var(--warning); font-weight: 500 }
+.boat { position: absolute; right: 50%; bottom: -52px; width: 210px; height: 210px; translate: 50% 0; transform-origin: 50% 100%; animation: rock 6s ease-in-out infinite alternate }
+.low .boat { display: none }
+.wave { position: absolute; inset: auto -400px 0; background: var(--far); height: var(--deep); -webkit-mask: url(wave.svg) repeat-x top left / var(--length) var(--high), linear-gradient(#000 0 0) no-repeat 0 calc(var(--high) - 0.5px); mask: url(wave.svg) repeat-x top left / var(--length) var(--high), linear-gradient(#000 0 0) no-repeat 0 calc(var(--high) - 0.5px); animation: drift 14s linear infinite }
+.far { --deep: 116px; --length: 200px; --high: 10px }
+.middle { --deep: 84px; --length: 400px; --high: 12px; background: var(--middle); animation-direction: reverse; animation-duration: 18s }
+.near { --deep: 46px; --length: 400px; --high: 14px; background: var(--near); animation-duration: 22s }
+@keyframes drift { to { transform: translateX(var(--length)) } }
+@keyframes rock { from { transform: rotate(-2deg) } to { transform: rotate(3deg) translateY(-3px) } }
+
+/* The water, where the buttons are. */
+main.wide { display: grid; gap: 56px; padding-block: 28px 64px }
+.row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center }
+button, .button { font: 600 18px/1.2 Jost, system-ui, sans-serif; min-height: 48px; padding: 14px 24px; border: 0; border-radius: 16px; background: var(--sail); color: var(--ink); text-decoration: none; cursor: pointer }
+button:hover, .button:hover { background: #fff }
+button:disabled { opacity: .5; cursor: default }
+.quiet { background: none; color: inherit; padding-inline: 12px; font-weight: 500 }
+.quiet:hover { background: #fffbf21f }
+.danger, .danger:hover { background: var(--hull) }
+input { font: inherit; width: 100%; max-width: 280px; min-height: 48px; padding: 10px 16px; border: 0; border-radius: 14px; background: var(--sail); color: var(--ink); color-scheme: light }
+label { display: grid; gap: 6px }
+small, .small { font-size: 16px; opacity: .85 }
+ol, ul { margin: 0; padding-left: 1.2em; max-width: 36em }
+li + li { margin-top: 10px }
+.split { display: grid; gap: 48px }
+.panel { max-width: 640px; background: #0003; border-radius: 20px; padding: 20px }
+.list { list-style: none; padding: 0; max-width: 640px }
+.list li { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; background: #0003; border-radius: 16px; padding: 12px 12px 12px 20px }
+.list div { flex: 1 1 200px; min-width: 0 }
+.list b { display: block; font-weight: 600 }
+.list + .row, .row + p, label + .row, ul + p { margin-top: 16px }
+footer { padding-block: 24px 40px; display: flex; flex-wrap: wrap; gap: 8px 22px; border-top: 1px solid #fffbf233 }
+
+@media (min-width: 760px) {
+  .hero { min-height: 430px; padding-bottom: 90px }
+  .hero > * { max-width: 56% }
+  .boat { right: 4%; width: 380px; height: 380px; translate: none }
+  .low .hero { min-height: 0; padding-bottom: 40px }
+  .low .hero > * { max-width: 640px }
+  .split { grid-template-columns: 1fr 1fr }
+}
+@media (prefers-reduced-motion: reduce) { .wave, .boat { animation: none } }

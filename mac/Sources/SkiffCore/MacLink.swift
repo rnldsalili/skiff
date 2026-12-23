@@ -1,62 +1,91 @@
 import Foundation
 import WebRTC
+import os
 
-/// The viewing end of a connection. To the Worker it is the "phone", whichever device it runs on. Use it on the main thread.
+/// The viewing end of a connection to one of the group's Macs. Use it on the main thread.
 public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate, RTCVideoRenderer {
-  public enum Status { case connecting, macOffline, connected, notPaired, replaced }
+  /// After `busy` and `ended` nothing happens any more until someone makes a new link.
+  public enum Status: Equatable { case connecting, macOffline, connected, busy(by: String), ended(String) }
+  public struct Shown: Identifiable, Equatable { public let id: Int, name: String }
+
   public var onStatus: (Status) -> Void = { _ in }
   /// The size of the other Mac's screen, in points and in pixels across.
   public var onScreen: (CGSize, Int) -> Void = { _, _ in }
+  public var onDisplays: (_ shown: Int, _ all: [Shown]) -> Void = { _, _ in }
   public var onWindow: (CGRect) -> Void = { _ in }
   public var onNote: (String) -> Void = { _ in }
+  public var onClipboard: (_ text: String, _ isSecret: Bool) -> Void = { _, _ in }
   public var onTerminal: (Data) -> Void = { _ in }
+  /// Called on a background thread.
+  public var onSound: (Data) -> Void { get { heard.withLockUnchecked { $0 } } set { heard.withLockUnchecked { $0 = newValue } } }
+  private let heard = OSAllocatedUnfairLock<(Data) -> Void>(uncheckedState: { _ in })
   public var onStats: (_ text: String, _ isLate: Bool) -> Void = { _, _ in }
   /// A picture and the low two bits of the request it answers.
   public var onFrame: (CVPixelBuffer, Int) -> Void = { _, _ in }
 
-  private let pairing: Pairing
+  private let fleet: Fleet, mac: String
   private let factory: RTCPeerConnectionFactory
-  private var meeting: Meeting!
-  private var ice: [RTCIceServer] = []
+  private var ice: [RTCIceServer] = [], isLimited = false
   private var peer: RTCPeerConnection?, channels: [String: RTCDataChannel] = [:], track: RTCVideoTrack?
+  private var sender: FileSender?
   private var id = ""
   private var early: [RTCIceCandidate]? // candidates that arrive before the offer is in place
   private var isOpen = false, isClosed = false
+  private var awaitsClipboard = false
+  private var mayTake = true // only right after the user asked for this Mac may it push another device out
   private var timer: Timer?
   private var roundTrip = 0.0, lastPong = 0.0, lastBytes = 0.0, lastBytesAt = 0.0
   private static let noConstraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 
-  public init(pairing: Pairing) {
-    self.pairing = pairing
-    RTCInitFieldTrialDictionary(["WebRTC-ForcePlayoutDelay": "min_ms:0,max_ms:0"]) // show frames on arrival
+  /// `mac` is the id of a device in the group.
+  public init(fleet: Fleet, mac: String) {
+    (self.fleet, self.mac) = (fleet, mac)
+    _ = webRTCSettings
     factory = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: RTCVideoDecoderFactoryH264())
     super.init()
-    meeting = Meeting(pairing: pairing, role: "phone") { text in
-      DispatchQueue.main.async { [weak self] in self?.received(text) }
-    } onOnline: { _ in }
-    meeting.onRefused = { refusal in
-      DispatchQueue.main.async { [weak self] in
-        guard let self, !isClosed else { return }
-        drop()
-        onStatus(refusal == .replaced ? .replaced : .notPaired)
-      }
-    }
   }
 
-  public func start() { onStatus(.connecting); meeting.start() }
+  public func start() {
+    fleet.toLink = { [weak self] from, signal in if let self, from == mac { received(signal) } }
+    fleet.onIce = { [weak self] in self?.ice = $0; self?.isLimited = $1 }
+    fleet.onAbsent = { [weak self] id in if let self, id == mac, !isOpen, !isClosed { away() } }
+    fleet.onChange[ObjectIdentifier(self)] = { [weak self] in self?.consider() }
+    onStatus(.connecting)
+    consider()
+  }
 
-  public func close() { isClosed = true; meeting.stop(); drop() }
+  public func close() {
+    guard !isClosed else { return }
+    if isOpen { send(Message(t: "bye", s: "closed")) }
+    finish()
+  }
+
+  private func finish() {
+    isClosed = true
+    fleet.onChange[ObjectIdentifier(self)] = nil
+    let (peer, factory) = (peer, factory)
+    peer?.delegate = nil
+    self.peer = nil
+    drop()
+    // Closing right away would lose the goodbye.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { peer?.close(); _ = factory }
+  }
+
+  private func end(_ status: Status) {
+    finish()
+    onStatus(status)
+  }
 
   // MARK: sending
 
   private func send(_ message: Message, on channel: String = "control") {
     guard let data = try? JSONEncoder().encode(message) else { return }
-    send(data, on: channel, isBinary: false)
+    _ = send(data, on: channel, isBinary: false)
   }
 
-  private func send(_ data: Data, on channel: String, isBinary: Bool) {
-    guard let target = channels[channel], target.readyState == .open else { return }
-    target.sendData(RTCDataBuffer(data: data, isBinary: isBinary))
+  private func send(_ data: Data, on channel: String, isBinary: Bool) -> Bool {
+    guard let target = channels[channel], target.readyState == .open else { return false }
+    return target.sendData(RTCDataBuffer(data: data, isBinary: isBinary))
   }
 
   public func move(to point: CGPoint, number: Int) { send(Message(t: "move", n: number, x: point.x, y: point.y), on: "pointer") }
@@ -70,13 +99,29 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public func openTerminal(cols: Int, rows: Int) { send(Message(t: "terminal", w: Double(cols), h: Double(rows), on: true)) }
   public func closeTerminal() { send(Message(t: "terminal", on: false)) }
   public func resizeTerminal(cols: Int, rows: Int) { send(Message(t: "resize", w: Double(cols), h: Double(rows))) }
-  public func write(_ data: Data) { send(data, on: "terminal", isBinary: true) }
+  public func write(_ data: Data) { _ = send(data, on: "terminal", isBinary: true) }
+  public func choose(display: Int) { send(Message(t: "display", n: display)) }
+  public func showMissionControl() { send(Message(t: "do", s: "mission")) }
+  public func lock() { send(Message(t: "do", s: "lock")) }
+  public func hear(_ isOn: Bool) { send(Message(t: "sound", on: isOn)) }
+  public func askForClipboard() { awaitsClipboard = true; send(Message(t: "getclip")) }
+  public func give(clipboard text: String) throws {
+    guard Clipboard.fits(text) else { throw Problem("The text you copied is too long to send. Copy a shorter part.") }
+    send(Message(t: "clip", s: text))
+  }
+
+  /// Puts files in the other Mac's Downloads folder, one after the other.
+  public func send(_ files: [URL], onProgress: @escaping (_ name: String, _ share: Double) -> Void, onDone: @escaping (String) -> Void) {
+    guard let sender else { return onDone("Connect first, then send files.") }
+    sender.send(files, onProgress: onProgress, onDone: onDone)
+  }
 
   // MARK: connecting
 
   private func drop() {
     timer?.invalidate(); timer = nil
     track?.remove(self); track = nil
+    sender?.stop(); sender = nil
     channels.values.forEach { $0.delegate = nil }
     channels = [:]
     peer?.delegate = nil; peer?.close(); peer = nil
@@ -84,42 +129,65 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     isOpen = false
   }
 
-  /// Meets the Mac again from the start, which also brings fresh logins for the relay.
+  /// Meets the Worker again from the start. What it says then starts the next attempt.
   private func retry() {
+    guard !isClosed else { return }
     drop()
     onStatus(.connecting)
-    meeting.reconnectNow()
+    fleet.reconnect()
   }
 
-  private func received(_ text: String) {
+  /// Runs whenever we learn something about the other devices.
+  private func consider() {
     guard !isClosed else { return }
-    if text.hasPrefix("{") { // from the Worker itself
-      guard let news = try? JSONDecoder().decode(Relay.self, from: Data(text.utf8)) else { return }
-      if let servers = news.servers { ice = servers }
-      if news.mac == true { hello() } else if news.mac == false, !isOpen { drop(); onStatus(.macOffline) } // the Worker says when it is back
-      return
-    }
-    guard let data = pairing.open(text, from: "mac"), let signal = try? JSONDecoder().decode(Signal.self, from: data), signal.s == id else { return }
-    if signal.k == "offer", let sdp = signal.sdp { answer(sdp) }
-    if signal.k == "ice", let sdp = signal.sdp {
-      let candidate = RTCIceCandidate(sdp: sdp, sdpMLineIndex: signal.line ?? 0, sdpMid: signal.mid)
-      if early != nil { early?.append(candidate) } else { peer?.add(candidate) { _ in } }
-    }
+    guard fleet.isTrusted(mac) else { return end(.ended("That Mac is no longer one of your devices. Pair it again to use it.")) }
+    guard !isOpen, fleet.isCurrent, let target = fleet.device(mac) else { return } // an open connection goes on without the Worker
+    guard target.isReady else { return away() }
+    if id.isEmpty { hello() }
   }
 
-  private func signal(_ signal: Signal) {
-    guard let data = try? JSONEncoder().encode(signal), let text = try? pairing.seal(data, from: "phone") else { return }
-    meeting.send(text)
+  private func away() {
+    mayTake = false
+    drop()
+    onStatus(.macOffline)
   }
 
   private func hello() {
-    if isOpen { return } // one of us only lost the line to Cloudflare
-    drop()
     onStatus(.connecting)
     id = UUID().uuidString
     early = []
-    signal(Signal(k: "hello", s: id))
-    after(20, while: id) { if !$0.isOpen { $0.retry() } }
+    fleet.signal(Signal(k: "hello", s: id, v: Fleet.version, take: mayTake), to: mac, isCall: true)
+    mayTake = false
+    after(20, while: id) { link in
+      guard !link.isOpen else { return }
+      if link.isLimited { link.onNote("These two networks don’t let your devices connect directly, and today’s time for going around that is used up. Put both on the same Wi-Fi, or try again tomorrow.") }
+      link.retry()
+    }
+  }
+
+  private func received(_ signal: Signal) {
+    guard !isClosed, !id.isEmpty, signal.s == id else { return }
+    switch signal.k {
+    case "offer": if let sdp = signal.sdp, peer == nil { answer(sdp) }
+    case "ice":
+      guard let sdp = signal.sdp else { return }
+      let candidate = RTCIceCandidate(sdp: sdp, sdpMLineIndex: signal.line ?? 0, sdpMid: signal.mid)
+      if early != nil { early?.append(candidate) } else { peer?.add(candidate) { _ in } }
+    case "bye": goodbye(signal.why)
+    default: break
+    }
+  }
+
+  private func goodbye(_ why: String?) {
+    guard !isClosed else { return }
+    let name = fleet.device(mac)?.name ?? "The other Mac", other = fleet.device(fleet.device(mac)?.busy ?? "")?.name ?? "Another device"
+    switch why {
+    case "busy": end(.busy(by: other))
+    case "taken": end(.ended("Another device is controlling \(name) now."))
+    case "off": end(.ended("\(name) can’t be controlled right now. Turn on Allow This Mac to Be Controlled in its Skiff menu."))
+    case "update": end(.ended("\(name) has a newer Skiff. Update Skiff on this Mac."))
+    default: end(.ended("\(name) disconnected."))
+    }
   }
 
   /// Runs later on the main thread, unless that connection is gone by then.
@@ -152,7 +220,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
           link.after(while: mine) { link in
             guard let answer else { return link.retry() }
             peer.setLocalDescription(answer) { _ in }
-            link.signal(Signal(k: "answer", s: mine, sdp: answer.sdp))
+            link.fleet.signal(Signal(k: "answer", s: mine, sdp: answer.sdp), to: link.mac)
           }
         }
       }
@@ -183,19 +251,23 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
         let now = nowMs()
         let kbps = link.lastBytes > 0 && bytes >= link.lastBytes ? (bytes - link.lastBytes) * 8 / (now - link.lastBytesAt) : 0
         (link.lastBytes, link.lastBytesAt) = (bytes, now)
-        if silent >= 3 { return link.onStats("No answer from your Mac for \(silent) seconds", true) }
+        if silent >= 3 { return link.onStats("Your Mac hasn’t answered for \(silent) seconds", true) }
         let speed = kbps >= 1000 ? String(format: "%.1f Mbps", kbps / 1000) : "\(Int(kbps)) kbps"
-        link.onStats("\(Int(link.roundTrip)) ms · \(speed) · \(isRelayed ? "relay" : "direct")", false)
+        let quality = link.roundTrip < 100 ? "Good" : link.roundTrip < 250 ? "Slow" : "Very slow"
+        link.onStats("\(quality) connection · \(Int(link.roundTrip)) ms · \(speed)\(isRelayed ? " · through Cloudflare" : "")", false)
       }
     }
   }
 
-  private func handle(_ m: Message) {
+  func handle(_ m: Message) {
     switch m.t {
     case "pong": lastPong = nowMs(); roundTrip = lastPong - (m.at ?? lastPong)
     case "screen": if let w = m.w, let h = m.h, w > 0, h > 0 { onScreen(CGSize(width: w, height: h), m.pw ?? Int(w)) }
     case "window": if let x = m.x, let y = m.y, let w = m.w, let h = m.h { onWindow(CGRect(x: x, y: y, width: w, height: h)) }
+    case "displays": if let n = m.n, let all = m.d { onDisplays(n, all.map { Shown(id: $0.n, name: $0.s) }) }
+    case "clip": if awaitsClipboard, let text = m.s { awaitsClipboard = false; onClipboard(text, m.on == true) }
     case "note": onNote(m.s ?? "")
+    case "bye": goodbye(m.s)
     default: break
     }
   }
@@ -210,9 +282,11 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   }
 
   public func dataChannel(_ channel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
+    if channel.label == "sound" { return onSound(buffer.data) }
     DispatchQueue.main.async { [weak self] in
       guard let self, channels[channel.label] === channel else { return }
       if channel.label == "terminal" { onTerminal(buffer.data) }
+      else if channel.label == "files" { sender?.received(buffer.data) }
       else if let message = try? JSONDecoder().decode(Message.self, from: buffer.data) { handle(message) }
     }
   }
@@ -228,6 +302,9 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     channel.delegate = self
     after(from: peer) { link in
       link.channels[channel.label] = channel
+      if channel.label == "files" {
+        link.sender = FileSender { channel.readyState == .open && channel.sendData(RTCDataBuffer(data: $0, isBinary: $1)) } waiting: { channel.bufferedAmount }
+      }
       if channel.label == "control", channel.readyState == .open { link.opened() }
     }
   }
@@ -238,7 +315,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   }
 
   public func peerConnection(_ peer: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
-    after(from: peer) { $0.signal(Signal(k: "ice", s: $0.id, sdp: candidate.sdp, mid: candidate.sdpMid, line: candidate.sdpMLineIndex)) }
+    after(from: peer) { $0.fleet.signal(Signal(k: "ice", s: $0.id, sdp: candidate.sdp, mid: candidate.sdpMid, line: candidate.sdpMLineIndex), to: $0.mac) }
   }
 
   public func peerConnection(_ peer: RTCPeerConnection, didChange state: RTCPeerConnectionState) {

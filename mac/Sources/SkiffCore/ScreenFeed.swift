@@ -24,7 +24,7 @@ public struct Viewport: Codable, Equatable {
 public final class ScreenFeed {
   private let capturer: RTCVideoCapturer
   private let output: RTCVideoCapturerDelegate
-  private let queue = DispatchQueue(label: "skiff.feed", qos: .userInteractive)
+  private let queue = DispatchQueue(label: "app.skiff.feed", qos: .userInteractive)
   private let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false, .highQualityDownsample: true])
   private var pool: CVPixelBufferPool?, poolSize = (0, 0)
   private var latest: CVPixelBuffer?, scale = 1.0, view: Viewport?, isPaused = false
