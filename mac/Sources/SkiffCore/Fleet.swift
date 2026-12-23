@@ -130,6 +130,14 @@ struct Signal: Codable {
       return published
     }
 
+    /// Whether this Mac can start an account there. If nobody answers, trying it tells the user why it fails.
+    public func takesAccounts() async -> Bool {
+      struct Info: Decodable { let open: Bool }
+      if setup != nil { return true }
+      guard let data = try? await Fleet.ask("GET", url, "/v2/info"), let info = try? JSONDecoder().decode(Info.self, from: data) else { return true }
+      return info.open
+    }
+
     /// Only published builds know a Worker of their own.
     public static let published = (Bundle.main.infoDictionary?["SkiffServer"] as? String).map { Server(url: $0, setup: nil) }
   }

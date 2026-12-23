@@ -35,6 +35,10 @@ import SkiffCore
   let (first, second, third, fourth) = (fleets[0], fleets[1], fleets[2], fleets[3])
   fleets.forEach { $0.need(.window, true) }
   do {
+    let stranger = Fleet(folder: folder.appending(path: "stranger")), isOpen = await Fleet.Server(url: url, setup: nil).takesAccounts()
+    try? await stranger.create(on: .init(url: url, setup: nil))
+    await check("the server says whether strangers can create an account", within: 0) { stranger.isMember == isOpen }
+    try await stranger.deleteAccount()
     let server = Fleet.Server(url: url, setup: setup)
     async let twice: Void = first.create(on: server)
     try await first.create(on: server)

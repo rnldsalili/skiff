@@ -32,7 +32,8 @@ private struct TitleBar: NSViewRepresentable {
 private struct Welcome: View {
   let model: Model
   @State private var code = ""
-  @State private var hasServer = Fleet.Server.find() != nil
+  @State private var server = Fleet.Server.find()
+  @State private var canCreate = false
 
   var body: some View {
     if let check = model.fleet.signingIn {
@@ -47,14 +48,15 @@ private struct Welcome: View {
         SailButton("Pair") { model.pair(code) }.disabled(code.isEmpty || model.isWorking)
         HStack {
           if isPublished { QuietButton("Sign In") { model.signIn() } }
-          if hasServer { QuietButton(isPublished ? "Create Account" : "This Is My First Mac") { model.createAccount() } }
+          if canCreate { QuietButton(isPublished ? "Create Account" : "This Is My First Mac") { model.createAccount() } }
         }.disabled(model.isWorking)
       }
+      .task { canCreate = await server?.takesAccounts() ?? false }
     }
   }
 
   private var isPublished: Bool { Fleet.Server.published != nil }
-  private var first: String { hasServer ? "" : "\n\nIs this your first Mac? Run setup.sh in the Skiff folder first." }
+  private var first: String { server != nil ? "" : "\n\nIs this your first Mac? Run setup.sh in the Skiff folder first." }
 }
 
 /// This Mac asked to join a group.

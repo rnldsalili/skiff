@@ -142,10 +142,10 @@ import UserNotifications
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
   }
 
-  /// Makes this Mac the first of a new group, if it is in none. Without a server only another device's code helps, which the window asks for.
+  /// Makes this Mac the first of a new group, if it is in none. Where it can't, only another device's code helps, which the window asks for.
   private func makeGroup() async -> Bool {
     if fleet.isMember { return true }
-    guard let server = Fleet.Server.find() else {
+    guard let server = Fleet.Server.find(), await server.takesAccounts() else {
       control()
       return false
     }
