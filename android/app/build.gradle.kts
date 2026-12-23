@@ -39,6 +39,7 @@ android {
         }
     }
     buildFeatures { compose = true; buildConfig = true }
+    packaging { jniLibs.useLegacyPackaging = true; dex.useLegacyPackaging = true } // compressed, which takes 8 of the 17 MB off every download
     lint { disable += "InvalidFragmentVersionForActivityResult" } // the code scanner brings an old Fragment library, and this app has no fragments
 }
 

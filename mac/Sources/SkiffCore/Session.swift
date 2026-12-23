@@ -19,7 +19,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private let work = DispatchQueue(label: "app.skiff.input", qos: .userInteractive)
   private let factory: RTCPeerConnectionFactory
   private let feed: ScreenFeed
-  private var peer: RTCPeerConnection!
+  private var peer: RTCPeerConnection!, uplink: Uplink!
   private var channels: [String: RTCDataChannel] = [:]
   private var screen: Screen?, sound: Sound?
   private var displayAwake: Assertion?
@@ -44,15 +44,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     config.continualGatheringPolicy = .gatherContinually
     config.iceServers = ice
     peer = factory.peerConnection(with: config, constraints: Self.noConstraints, delegate: self)
-    let direction = RTCRtpTransceiverInit()
-    direction.direction = .sendOnly
-    let sender = peer.addTransceiver(with: factory.videoTrack(with: source, trackId: "screen"), init: direction)?.sender
-    if let parameters = sender?.parameters {
-      parameters.encodings.forEach { $0.maxBitrateBps = 40_000_000; $0.maxFramerate = 60 }
-      parameters.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)
-      sender?.parameters = parameters
-    }
-    _ = peer.setBweMinBitrateBps(100_000, currentBitrateBps: 1_500_000, maxBitrateBps: 40_000_000)
+    uplink = Uplink(peer, showing: factory.videoTrack(with: source, trackId: "screen"))
     let loose = RTCDataChannelConfiguration()
     loose.isOrdered = false; loose.maxRetransmits = 0 // a late pointer position or piece of sound is worthless
     for (label, config) in [("control", RTCDataChannelConfiguration()), ("pointer", loose), ("terminal", RTCDataChannelConfiguration()), ("sound", loose), ("files", RTCDataChannelConfiguration())] {
@@ -113,6 +105,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private func opened() {
     guard !isClosed, !isConnected else { return }
     isConnected = true
+    uplink.opened()
     var activity = IOPMAssertionID(0)
     IOPMAssertionDeclareUserActivity("Skiff remote control" as CFString, kIOPMUserActiveLocal, &activity) // wakes the display
     displayAwake = Assertion(kIOPMAssertionTypePreventUserIdleDisplaySleep)
@@ -170,6 +163,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     let display = shown.withLock { $0 }
     let point = display?.global(x: m.x ?? 0, y: m.y ?? 0) ?? .zero
     func cells(_ size: Double?, _ usual: Double) -> Int { Int(min(max(size ?? usual, 0), 1000)) }
+    if ["down", "up", "scroll", "text", "key", "code"].contains(m.t) { feed.expectChange() }
     switch m.t {
     case "move": input.move(to: point, number: m.n)
     case "down", "up": input.button(m.b, isDown: m.t == "down", at: point, clicks: m.c ?? 1, modifiers: m.m ?? [], number: m.n)
@@ -196,7 +190,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       guard isOpen else { return terminal.detach() }
       terminal.attach(cols: cells(m.w, 80), rows: cells(m.h, 24)) { [weak shell = channels["terminal"]] data in
         for start in stride(from: 0, to: data.count, by: 16384) {
-          while let shell, shell.readyState == .open, shell.bufferedAmount > 262_144 { usleep(10_000) }
+          while let shell, shell.readyState == .open, shell.bufferedAmount > 65_536 { usleep(2_000) }
           shell?.sendData(RTCDataBuffer(data: data.dropFirst(start).prefix(16384), isBinary: true))
         }
       }
@@ -234,6 +228,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
 
   func peerConnection(_ peer: RTCPeerConnection, didGenerate candidate: RTCIceCandidate) {
     signal(Signal(k: "ice", s: id, sdp: candidate.sdp, mid: candidate.sdpMid, line: candidate.sdpMLineIndex))
+  }
+
+  func peerConnection(_ peer: RTCPeerConnection, didChangeLocalCandidate local: RTCIceCandidate, remoteCandidate remote: RTCIceCandidate, lastReceivedMs: Int32, changeReason: String) {
+    uplink.moved()
   }
 
   func peerConnection(_ peer: RTCPeerConnection, didChange state: RTCPeerConnectionState) {

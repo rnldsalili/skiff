@@ -70,8 +70,7 @@ class Speaker {
         val since = System.nanoTime()
         while (true) {
             order.take()?.let { return it }
-            if (System.nanoTime() - since >= BUFFER * 1_000_000L) order.refill()
-            lock.wait(BUFFER)
+            if (System.nanoTime() - since < BUFFER * 1_000_000L) lock.wait(BUFFER) else { order.refill(); lock.wait() } // a silent Mac sends nothing
         }
         @Suppress("UNREACHABLE_CODE") ByteArray(0)
     }

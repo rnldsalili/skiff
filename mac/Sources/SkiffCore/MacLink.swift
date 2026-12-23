@@ -245,8 +245,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     peer.statistics { [weak self] report in
       let all = report.statistics
       let bytes = (all.values.first { $0.type == "inbound-rtp" }?.values["bytesReceived"] as? NSNumber)?.doubleValue ?? 0
-      let pair = (all.values.first { $0.type == "transport" }?.values["selectedCandidatePairId"] as? String).flatMap { all[$0] }
-      let isRelayed = ["localCandidateId", "remoteCandidateId"].contains { (pair?.values[$0] as? String).flatMap { all[$0] }?.values["candidateType"] as? String == "relay" }
+      let isRelayed = report.isRelayed
       self?.after(from: peer) { link in
         let now = nowMs()
         let kbps = link.lastBytes > 0 && bytes >= link.lastBytes ? (bytes - link.lastBytes) * 8 / (now - link.lastBytesAt) : 0

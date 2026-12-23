@@ -34,7 +34,8 @@ import SkiffCore
     camera.setMac(size)
     views.startOver()
     asked = nil
-    changed()
+    place()
+    ask()
   }
 
   func show(_ area: CGRect) { camera.show(area); changed() }

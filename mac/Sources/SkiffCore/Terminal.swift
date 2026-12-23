@@ -67,8 +67,14 @@ final class Terminal {
   }
 
   private func read(_ child: pid_t) {
-    var buffer = [UInt8](repeating: 0, count: 8192)
-    let count = Darwin.read(master, &buffer, buffer.count)
+    var buffer = [UInt8](repeating: 0, count: 16384), waiting = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
+    var count = Darwin.read(master, &buffer, buffer.count)
+    // macOS hands out 1 KB at a time, and each message costs the other device a script call.
+    while count > 0, count < buffer.count, poll(&waiting, 1, 0) == 1 {
+      let more = buffer.withUnsafeMutableBytes { Darwin.read(master, $0.baseAddress! + count, $0.count - count) }
+      if more <= 0 { break }
+      count += more
+    }
     guard count > 0 else { // the shell ended; the next attach starts a new one
       reader?.cancel(); reader = nil; master = -1
       var status: Int32 = 0

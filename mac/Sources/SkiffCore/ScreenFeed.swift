@@ -29,7 +29,7 @@ public final class ScreenFeed {
   private var pool: CVPixelBufferPool?, poolSize = (0, 0)
   private var latest: CVPixelBuffer?, scale = 1.0, view: Viewport?, isPaused = false
   private let pacer: Pacer
-  private var next: DispatchWorkItem?, lastChange = 0.0
+  private var next: DispatchWorkItem?, lastChange = 0.0, lastInput = -Double.infinity
 
   public init(output: RTCVideoCapturerDelegate, pacer: Pacer) {
     self.output = output
@@ -59,6 +59,9 @@ public final class ScreenFeed {
     queue.async { self.isPaused = paused; paused ? self.next?.cancel() : self.changed(1) }
   }
 
+  /// The user typed or clicked, so the screen will probably change in a moment.
+  public func expectChange() { queue.async { self.lastInput = nowMs() } }
+
   public func stop() { queue.sync { next?.cancel(); latest = nil; view = nil } }
 
   private func changed(_ share: Double) {
@@ -76,6 +79,8 @@ public final class ScreenFeed {
       guard let self else { return }
       let wait = pacer.wait(now: nowMs())
       if wait > 0 { return schedule(after: wait) }
+      let calm = nowMs() - lastInput
+      if calm < 400, pacer.isPolishing { return schedule(after: 400 - calm) }
       send()
       // Then sharpen the picture while it sits still. Once sharp, one tiny frame per second gives WebRTC
       // something to answer with if the other device ever asks for a fresh picture.

@@ -1,6 +1,7 @@
 package app.skiff
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.util.Log
@@ -36,7 +37,7 @@ class Decoder(private val surface: Surface) : VideoDecoder {
             setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000)
         }
-        val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val codec = fast?.let { MediaCodec.createByCodecName(it.name) } ?: MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         this.codec = codec
         codec.configure(format, surface, null, 0)
         codec.start()
@@ -46,7 +47,7 @@ class Decoder(private val surface: Surface) : VideoDecoder {
     } catch (e: Exception) {
         Log.e("Skiff", "Decoder did not start", e)
         release()
-        VideoCodecStatus.ERROR
+        if (fast == null) VideoCodecStatus.ERROR else { fast = null; start(width, height) }
     }
 
     override fun decode(frame: EncodedImage, info: VideoDecoder.DecodeInfo?): VideoCodecStatus {
@@ -70,6 +71,7 @@ class Decoder(private val surface: Surface) : VideoDecoder {
     /** ERROR makes WebRTC ask the Mac for a complete picture. */
     private fun restart(frame: EncodedImage): VideoCodecStatus {
         release()
+        fast = null
         start(frame.encodedWidth, frame.encodedHeight)
         return VideoCodecStatus.ERROR
     }
@@ -79,7 +81,7 @@ class Decoder(private val surface: Surface) : VideoDecoder {
         val nothing = JavaI420Buffer.allocate(2, 2)
         try {
             while (!Thread.interrupted()) {
-                val index = codec.dequeueOutputBuffer(info, 50_000)
+                val index = codec.dequeueOutputBuffer(info, -1)
                 if (index < 0) continue
                 val (tag, captured) = tags.remove(info.presentationTimeUs) ?: (0 to 0L)
                 // The surface passes this time on, so its last two bits carry the view tag to the renderer.
@@ -99,9 +101,9 @@ class Decoder(private val surface: Surface) : VideoDecoder {
 
     override fun release(): VideoCodecStatus {
         output?.interrupt()
+        runCatching { codec?.stop() } // ends the wait for the next frame
         output?.join(1000)
         output = null
-        runCatching { codec?.stop() }
         codec?.release()
         codec = null
         tags.clear()
@@ -109,14 +111,16 @@ class Decoder(private val surface: Surface) : VideoDecoder {
     }
 
     companion object {
-        private val video by lazy {
-            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { !it.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in it.supportedTypes }
-                ?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities
+        private val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in it.supportedTypes }
+        /** Some chips have a separate decoder that holds no frames back, but Android doesn't choose it by itself. Null if there is none, or once it failed. */
+        @Volatile internal var fast = all.find {
+            val abilities = it.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+            it.isHardwareAccelerated && abilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) && !abilities.isFeatureRequired(MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback)
         }
 
         /** How far a picture must shrink for this device to decode it at full speed. Cheap tablets often have more pixels than their decoder takes. */
         fun limit(width: Float, height: Float): Float {
-            val video = video ?: return 1f
+            val video = (fast ?: all.firstOrNull())?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities ?: return 1f
             fun fits(w: Float, h: Float) =
                 video.areSizeAndRateSupported(w.toInt() / video.widthAlignment * video.widthAlignment, h.toInt() / video.heightAlignment * video.heightAlignment, 60.0)
             return generateSequence(1f) { it * 0.95f }.takeWhile { it > 0.3f }

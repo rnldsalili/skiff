@@ -344,6 +344,41 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(pacer.nextQuality(pixels: pixels, now: now), Pacer.roughest, "a sharp, still picture costs nothing")
   }
 
+  func testOnlyExpensivePolishingWaitsForTyping() {
+    let pacer = Pacer(), pixels = 1080.0 * 2280
+    var now = 0.0
+    func sharpen(to quality: Int) {
+      while pacer.nextQuality(pixels: pixels, now: now) > quality { now += 1000 }
+    }
+    pacer.setRate(kbps: 1500)
+    pacer.note(changed: 1)
+    sharpen(to: Pacer.readable + 1)
+    XCTAssertFalse(pacer.isPolishing, "text comes first until it can be read")
+    sharpen(to: Pacer.readable)
+    XCTAssertTrue(pacer.isPolishing)
+    pacer.note(changed: 0.01)
+    XCTAssertFalse(pacer.isPolishing, "what was typed never waits")
+    _ = pacer.nextQuality(pixels: pixels, now: now)
+    pacer.setRate(kbps: 40_000)
+    XCTAssertFalse(pacer.isPolishing, "a fast link has room for both")
+    pacer.setRate(kbps: 1500)
+    sharpen(to: Pacer.sharpest)
+    XCTAssertFalse(pacer.isPolishing, "nothing left to do")
+  }
+
+  func testHeavyTerminalOutputArrivesWholeInFewMessages() {
+    let terminal = Terminal(), done = expectation(description: "printed")
+    done.assertForOverFulfill = false
+    var output = Data(), messages = 0
+    terminal.attach(cols: 80, rows: 24) { output += $0; messages += 1; if output.suffix($0.count + 6).contains(Data("end=42".utf8)) { done.fulfill() } }
+    terminal.write(Data("seq 100000 150000; echo end=$((6*7))\n".utf8))
+    wait(for: [done], timeout: 10)
+    let lines = String(decoding: output, as: UTF8.self).components(separatedBy: "\r\n").compactMap { $0.count == 6 ? Int($0) : nil }
+    XCTAssertEqual(lines, Array(100_000...150_000))
+    XCTAssertLessThan(messages, output.count / 1024)
+    terminal.write(Data("exit\n".utf8))
+  }
+
   func testALongPasteDoesNotFreezeTheTerminal() {
     let terminal = Terminal(), started = expectation(description: "started"), done = expectation(description: "echoed")
     started.assertForOverFulfill = false; done.assertForOverFulfill = false

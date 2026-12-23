@@ -3,9 +3,15 @@ package app.skiff
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLExt
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Process
+import android.os.SystemClock
 import android.view.Choreographer
 import android.view.HapticFeedbackConstants
 import android.view.InputDevice
@@ -36,8 +42,10 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
     val camera = Camera()
     internal val views = Views()
     private val picture = Picture()
+    private val frames = HandlerThread("frames", Process.THREAD_PRIORITY_DISPLAY).apply { start() } // so that video doesn't wait for a busy main thread
     private val video = GLSurfaceView(context).apply {
         setEGLContextClientVersion(2)
+        setEGLConfigChooser(false) // without a depth buffer
         preserveEGLContextOnPause = true
         setRenderer(picture)
         renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
@@ -56,6 +64,7 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
 
     fun release() {
         video.onPause()
+        frames.quit()
         surface.release()
         texture.release()
     }
@@ -66,6 +75,7 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         views.startOver()
         pointer.visibility = VISIBLE
         changed(isNew = true)
+        removeCallbacks(ask); ask.run() // the first picture needn't wait for more changes
     }
 
     fun setCovered(pixels: Int) { camera.setCovered(pixels.toFloat()); changed() }
@@ -230,6 +240,11 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
             else wheel(-event.getAxisValue(MotionEvent.AXIS_HSCROLL) * WHEEL_STEP, up * WHEEL_STEP)
             return true
         }
+        when (event.actionMasked) { // a mouse or pen, too, arrives as it moves
+            MotionEvent.ACTION_HOVER_ENTER -> requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
+            MotionEvent.ACTION_HOVER_EXIT -> requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_NONE)
+            MotionEvent.ACTION_DOWN -> requestUnbufferedDispatch(event)
+        }
         val isPen = isPen(event)
         camera.point(event.x, event.y)
         pointer.visibility = if (isPen) VISIBLE else INVISIBLE // Android draws the mouse's own
@@ -258,7 +273,14 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
     // MARK: sending
 
     private fun at(type: String) = JSONObject().put("t", type).put("x", camera.pointerX).put("y", camera.pointerY).put("n", ++number)
-    private fun sendMove() = send("pointer", at("move"))
+    private var movedAt = 0L
+    private val move = Runnable { movedAt = SystemClock.uptimeMillis(); send("pointer", at("move")) }
+    /** At most every 4 ms. A gaming mouse reports 1000 moves a second, which would fill a slow line. */
+    private fun sendMove() {
+        removeCallbacks(move)
+        val early = movedAt + 4 - SystemClock.uptimeMillis()
+        if (early > 0) postDelayed(move, early) else move.run()
+    }
     private fun button(type: String, name: String, clicks: Int, held: List<String> = emptyList()) =
         send("control", at(type).put("b", name).put("c", clicks).put("m", JSONArray(held)))
     private fun scroll(dx: Float, dy: Float) = wheel(dx / camera.scale, dy / camera.scale)
@@ -268,7 +290,8 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
     private inner class Picture : GLSurfaceView.Renderer {
         private val waiting = AtomicInteger()
         private val transform = FloatArray(16)
-        private var program = 0
+        private var placeAt = 0
+        private var transformAt = 0
         private var width = 0
         private var height = 0
         private var frame: Area? = null
@@ -283,8 +306,8 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
             for (key in intArrayOf(GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_TEXTURE_MAG_FILTER)) {
                 GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, key, GLES20.GL_LINEAR)
             }
-            texture.setOnFrameAvailableListener { waiting.incrementAndGet(); video.requestRender() }
-            program = GLES20.glCreateProgram()
+            texture.setOnFrameAvailableListener({ waiting.incrementAndGet(); video.requestRender() }, Handler(frames.looper))
+            val program = GLES20.glCreateProgram()
             for ((type, source) in listOf(GLES20.GL_VERTEX_SHADER to VERTEX, GLES20.GL_FRAGMENT_SHADER to FRAGMENT)) {
                 val shader = GLES20.glCreateShader(type)
                 GLES20.glShaderSource(shader, source)
@@ -294,6 +317,8 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
             GLES20.glBindAttribLocation(program, 0, "corner")
             GLES20.glLinkProgram(program)
             GLES20.glUseProgram(program)
+            placeAt = GLES20.glGetUniformLocation(program, "place")
+            transformAt = GLES20.glGetUniformLocation(program, "transform")
             GLES20.glEnableVertexAttribArray(0)
             GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, corners.position(0))
         }
@@ -310,14 +335,13 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
             val frame = frame ?: return
             val seen = seen ?: return
             texture.getTransformMatrix(transform)
-            GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(program, "transform"), 1, false, transform, 0)
+            GLES20.glUniformMatrix4fv(transformAt, 1, false, transform, 0)
             // The picture's place on the phone, as fractions of the phone's screen.
-            GLES20.glUniform4f(
-                GLES20.glGetUniformLocation(program, "place"),
-                (frame.x - seen.x) / seen.w, (frame.y - seen.y) / seen.h, frame.w / seen.w, frame.h / seen.h,
-            )
+            GLES20.glUniform4f(placeAt, (frame.x - seen.x) / seen.w, (frame.y - seen.y) / seen.h, frame.w / seen.w, frame.h / seen.h)
             GLES20.glViewport(0, 0, width, height)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            // Pictures without a time wait in line, one per refresh. Of those that are due, only the newest is shown.
+            EGLExt.eglPresentationTimeANDROID(EGL14.eglGetCurrentDisplay(), EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW), System.nanoTime())
         }
     }
 

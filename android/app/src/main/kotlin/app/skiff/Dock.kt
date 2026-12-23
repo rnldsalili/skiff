@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -97,8 +98,9 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
     LaunchedEffect(session.note, hasContent) { if (session.note != null && hasContent) { delay(5000); session.note = null } }
 
     Box(Modifier.fillMaxSize().background(if (session.inTerminal) TERMINAL else Color.Black)) {
-        // Otherwise moving the pointer in from the edge counts as Back, which ends the session.
-        AndroidView({ session.screen }, Modifier.fillMaxSize().then(if (session.hasPicture && !session.inTerminal) Modifier.systemGestureExclusion() else Modifier))
+        // Without a layer of its own, every move of the pointer draws the buttons again.
+        // Without the exclusion, moving the pointer in from the edge counts as Back, which ends the session.
+        AndroidView({ session.screen }, Modifier.fillMaxSize().graphicsLayer().then(if (session.hasPicture && !session.inTerminal) Modifier.systemGestureExclusion() else Modifier))
         AndroidView({ session.typing }, Modifier.size(1.dp))
         if (session.inTerminal) {
             AndroidView({ session.terminal }, Modifier.fillMaxSize().background(TERMINAL).windowInsetsPadding(WindowInsets.displayCutout).then(aboveDock).padding(horizontal = 6.dp))

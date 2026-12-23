@@ -12,10 +12,58 @@ struct Message: Codable {
 }
 
 /// WebRTC reads its settings once per process, so the ones for hosting and for viewing go in together:
-/// send without smoothing, never drop frames for it, and show them on arrival.
+/// send without smoothing, never drop frames for it, show them on arrival, and don't test a fast link for even more speed while nothing moves.
 public let webRTCSettings: Void = RTCInitFieldTrialDictionary([
   "WebRTC-ForceSendPlayoutDelay": "min_ms:0,max_ms:0", "WebRTC-FrameDropper": "Disabled", "WebRTC-ForcePlayoutDelay": "min_ms:0,max_ms:0",
+  "WebRTC-Bwe-ProbingConfiguration": "skip_if_est_larger_than_fraction_of_max:0.8",
 ])
+
+/// Sends this Mac's screen over a connection, as fast as its way through the network allows.
+public final class Uplink {
+  private let peer: RTCPeerConnection
+  private var most = 100_000_000 // after `init`, only WebRTC's own thread uses it
+
+  public init(_ peer: RTCPeerConnection, showing screen: RTCVideoTrack) {
+    self.peer = peer
+    let direction = RTCRtpTransceiverInit()
+    direction.direction = .sendOnly
+    let sender = peer.addTransceiver(with: screen, init: direction)?.sender
+    if let parameters = sender?.parameters {
+      parameters.encodings.forEach { $0.maxBitrateBps = NSNumber(value: most); $0.maxFramerate = 60 }
+      parameters.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)
+      sender?.parameters = parameters
+    }
+    adjust(start: 1_500_000)
+  }
+
+  /// Answers this quick come from the same network or a very good one, where the first picture need not start as rough.
+  public func opened() {
+    peer.statistics { [weak self] report in
+      if let trip = report.route?.values["currentRoundTripTime"] as? Double, trip < 0.02 { self?.adjust(start: 4_000_000) }
+    }
+  }
+
+  /// Call this when the connection takes another way through the network. The other device's list of addresses, which tells a relay from the rest, can arrive after its first packets.
+  public func moved() {
+    DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
+      self?.peer.statistics { report in
+        self?.most = report.isRelayed ? 40_000_000 : 100_000_000 // the server's owner pays for the relay, and publish.sh says how much that can be
+        self?.adjust()
+      }
+    }
+  }
+
+  /// WebRTC forgets a limit that is left out.
+  private func adjust(start: Int? = nil) {
+    peer.setBweMinBitrateBps(100_000, currentBitrateBps: start.map(NSNumber.init(value:)), maxBitrateBps: NSNumber(value: most))
+  }
+}
+
+extension RTCStatisticsReport {
+  /// The way through the network that is in use.
+  var route: RTCStatistics? { (statistics.values.first { $0.type == "transport" }?.values["selectedCandidatePairId"] as? String).flatMap { statistics[$0] } }
+  var isRelayed: Bool { ["localCandidateId", "remoteCandidateId"].contains { (route?.values[$0] as? String).flatMap { statistics[$0] }?.values["candidateType"] as? String == "relay" } }
+}
 
 /// What a session reaches on this Mac. Tests put stand-ins here, so they never touch the real things.
 public struct Desk {

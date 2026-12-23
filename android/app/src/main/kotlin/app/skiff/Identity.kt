@@ -60,7 +60,7 @@ object Crypto {
     fun mac(secret: String, text: String) = hex(Mac.getInstance("HmacSHA256").run { init(SecretKeySpec(secret.toByteArray(), "HmacSHA256")); doFinal(text.toByteArray()) })
 
     fun random(size: Int) = ByteArray(size).also(SecureRandom()::nextBytes)
-    fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+    fun hex(bytes: ByteArray) = bytes.toHexString()
 
     /** What people compare before two devices trust each other. Shorter ones can be faked by trying many keys. */
     fun check(id: String) = id.take(20).uppercase().chunked(4).joinToString(" ")

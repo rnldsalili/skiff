@@ -1,11 +1,10 @@
 const $ = (id) => document.getElementById(id);
 const read = async (path) => { const res = await fetch(path).catch(() => null); return res?.ok ? res.json().catch(() => null) : null; };
 
-const info = await read("/v2/info");
+const [info, releases] = await Promise.all([read("/v2/info"), $("downloads") && read("/releases.json")]);
 if (info?.operator && $("who")) $("who").textContent = `${info.operator}.${info.contact ? ` Contact: ${info.contact}` : ""}`;
 if ($("private")) $("private").hidden = info?.open !== false;
 
-const releases = $("downloads") && (await read("/releases.json"));
 if (releases) {
   const versions = [];
   for (const [id, name] of [["mac", "Mac"], ["android", "Android"]]) {

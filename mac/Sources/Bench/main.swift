@@ -53,9 +53,10 @@ final class Hop {
 }
 
 final class Peer: NSObject, RTCPeerConnectionDelegate {
-  var pc: RTCPeerConnection!, onCandidate: ((RTCIceCandidate) -> Void)?, onTrack: ((RTCVideoTrack) -> Void)?
+  var pc: RTCPeerConnection!, uplink: Uplink?, onCandidate: ((RTCIceCandidate) -> Void)?, onTrack: ((RTCVideoTrack) -> Void)?
   func peerConnection(_ p: RTCPeerConnection, didGenerate c: RTCIceCandidate) { onCandidate?(c) }
   func peerConnection(_ p: RTCPeerConnection, didStartReceivingOn t: RTCRtpTransceiver) { (t.receiver.track as? RTCVideoTrack).map { onTrack?($0) } }
+  func peerConnection(_ p: RTCPeerConnection, didChangeLocalCandidate l: RTCIceCandidate, remoteCandidate r: RTCIceCandidate, lastReceivedMs: Int32, changeReason: String) { uplink?.moved() }
   func peerConnection(_ p: RTCPeerConnection, didChange s: RTCSignalingState) {}
   func peerConnection(_ p: RTCPeerConnection, didAdd s: RTCMediaStream) {}
   func peerConnection(_ p: RTCPeerConnection, didRemove s: RTCMediaStream) {}
@@ -146,18 +147,15 @@ toPhone.run(); toMac.run()
 
 let source = factory.videoSource(forScreenCast: true)
 let feed = ScreenFeed(output: source, pacer: pacer)
-let sender = mac.pc.addTransceiver(with: factory.videoTrack(with: source, trackId: "screen"), init: { let i = RTCRtpTransceiverInit(); i.direction = .sendOnly; return i }())!.sender
+mac.uplink = Uplink(mac.pc, showing: factory.videoTrack(with: source, trackId: "screen"))
 var track: RTCVideoTrack?
 phone.onTrack = { track = $0; $0.add(sink) }
 let offer = try await mac.pc.offer(for: none)
 try await mac.pc.setLocalDescription(offer); try await phone.pc.setRemoteDescription(offer)
 let answer = try await phone.pc.answer(for: none)
 try await phone.pc.setLocalDescription(answer); try await mac.pc.setRemoteDescription(answer)
-let parameters = sender.parameters
-parameters.encodings.forEach { $0.maxBitrateBps = 40_000_000; $0.maxFramerate = 60 }
-parameters.degradationPreference = NSNumber(value: RTCDegradationPreference.maintainResolution.rawValue)
-sender.parameters = parameters
-mac.pc.setBweMinBitrateBps(100_000, currentBitrateBps: 1_500_000, maxBitrateBps: 40_000_000)
+while mac.pc.connectionState != .connected { try await Task.sleep(nanoseconds: 5_000_000) }
+mac.uplink?.opened()
 
 // Scrolling, then typing, then a jump to a different page that then sits still.
 var sent: [Double] = []
@@ -166,6 +164,7 @@ for i in 0..<jump + 1 {
   let p = i < 180 ? screen(i, side: 0, scroll: i * 12, typed: 0) : i < jump ? screen(i, side: 0, scroll: 2160, typed: (i - 180) / 6) : screen(i, side: 1, scroll: 0, typed: 0)
   if i == 0 { feed.look(at: Viewport(id: 1, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H)) }
   if i == jump { feed.look(at: Viewport(id: 2, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H)) }
+  if i >= 180, i < jump, i % 6 == 0 { feed.expectChange() }
   // Real typing leaves gaps between frames; only every sixth differs.
   if i < 180 || i >= jump || i % 6 == 0 { feed.show(p, scale: 1, dirty: i >= 180 && i < jump ? [CGRect(x: 0, y: H - 726, width: W, height: 26), CGRect(x: 0, y: 0, width: 512, height: 32)] : nil); sent.append(now()) } else { sent.append(0) }
   try await Task.sleep(nanoseconds: 16_000_000)

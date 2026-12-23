@@ -81,7 +81,7 @@ class Link(
 
     /** False if it can't get through. */
     fun send(channel: String, bytes: ByteArray, binary: Boolean = true) = synchronized(sending) {
-        canSend(channel) && runCatching { channels.getValue(channel).send(DataChannel.Buffer(ByteBuffer.wrap(bytes), binary)) }.getOrDefault(false)
+        runCatching { channels[channel]?.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), binary)) }.getOrNull() == true
     }
 
     fun canSend(channel: String) = synchronized(sending) { runCatching { channels[channel]?.state() == DataChannel.State.OPEN }.getOrDefault(false) }
