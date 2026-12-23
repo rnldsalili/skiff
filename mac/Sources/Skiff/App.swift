@@ -31,10 +31,12 @@ import UserNotifications
     host.onConnected = { [weak self] in self?.announce($0) }
     host.locksAfterwards = UserDefaults.standard.bool(forKey: Self.locksAfterwards)
     fleet.onGone = { [weak self] in self?.gone() }
+    model.onAnswer = { [weak self] in self?.setControl($0) }
     NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.fleet.woke() } }
     watchRequests()
     updater = Updater()
     if UserDefaults.standard.bool(forKey: Self.allowsControl), fleet.isMember { allow() }
+    if !fleet.isMember { control() }
   }
 
   /// Opening Skiff again from the Finder is the only way in when the menu bar is too full to show the sailboat.
@@ -67,8 +69,8 @@ import UserNotifications
     menu.addItem(withTitle: item.button?.toolTip ?? "", action: nil, keyEquivalent: "")
     if case .connected = state { add(menu, "Disconnect", "xmark.circle", #selector(disconnect)) }
     if host.isAllowed {
-      if !CGPreflightScreenCaptureAccess() { add(menu, "Allow Screen Recording…", "exclamationmark.triangle", #selector(allowScreen)) }
-      if !AXIsProcessTrusted() { add(menu, "Allow Accessibility…", "exclamationmark.triangle", #selector(askForAccessibility)) }
+      if !Permissions.hasScreen { add(menu, "Allow Screen Recording…", "exclamationmark.triangle", #selector(allowScreen)) }
+      if !Permissions.hasAccessibility { add(menu, "Allow Accessibility…", "exclamationmark.triangle", #selector(askForAccessibility)) }
     }
     if !fleet.requests.isEmpty { add(menu, "A Device Wants to Join…", "person.badge.plus", #selector(showRequests)) }
     menu.addItem(.separator())
@@ -121,31 +123,30 @@ import UserNotifications
   @objc private func disconnect() { host.disconnect() }
 
   @objc private func toggleControl() {
-    if host.isAllowed {
-      host.stop()
-      UserDefaults.standard.set(false, forKey: Self.allowsControl)
-    } else {
-      Task {
-        guard await makeGroup() else { return }
-        UserDefaults.standard.set(true, forKey: Self.allowsControl)
-        allow()
-      }
-    }
+    if host.isAllowed { setControl(false) } else { Task { if await makeGroup() { setControl(true) } } }
+  }
+
+  private func setControl(_ isAllowed: Bool) {
+    UserDefaults.standard.set(isAllowed, forKey: Self.allowsControl)
+    model.step = nil
+    if isAllowed { allow() } else { host.stop() }
   }
 
   private func allow() {
     host.start()
-    if !CGPreflightScreenCaptureAccess() { CGRequestScreenCaptureAccess() }
-    if !AXIsProcessTrusted() { askForAccessibility() }
+    if !Permissions.hasScreen || !Permissions.hasAccessibility {
+      control()
+      model.step = .permissions
+    }
     UNUserNotificationCenter.current().delegate = self
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
   }
 
-  /// Makes this Mac the first of a new group, if it is in none.
+  /// Makes this Mac the first of a new group, if it is in none. Without a server only another device's code helps, which the window asks for.
   private func makeGroup() async -> Bool {
     if fleet.isMember { return true }
     guard let server = Fleet.Server.find() else {
-      alert("Skiff isn’t set up on this Mac", "Do you use Skiff on another Mac already? Then choose Control Another Mac here and paste that Mac’s code. If this is your first Mac, run setup.sh in the Skiff folder first.")
+      control()
       return false
     }
     do { try await fleet.create(on: server) } catch { alert("Couldn’t set up this Mac", error.plain("Try again in a few minutes.")) }
@@ -155,7 +156,8 @@ import UserNotifications
   private func gone() {
     model.end()
     host.stop()
-    UserDefaults.standard.set(false, forKey: Self.allowsControl)
+    UserDefaults.standard.removeObject(forKey: Self.allowsControl)
+    model.step = .question
     pairWindow?.close()
   }
 
@@ -168,12 +170,8 @@ import UserNotifications
 
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner] }
 
-  @objc private func askForAccessibility() {
-    AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-  }
-  @objc private func allowScreen() {
-    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-  }
+  @objc private func askForAccessibility() { Permissions.askForAccessibility() }
+  @objc private func allowScreen() { Permissions.askForScreen() }
   @objc private func toggleLock() {
     host.locksAfterwards.toggle()
     UserDefaults.standard.set(host.locksAfterwards, forKey: Self.locksAfterwards)
@@ -224,6 +222,7 @@ import UserNotifications
       window.setFrameAutosaveName("control")
       controlWindow = window
       model.isShown = true
+      if UserDefaults.standard.object(forKey: Self.allowsControl) == nil { model.step = .question }
       fleet.need(.window, true)
       NSApp.setActivationPolicy(.regular)
     }

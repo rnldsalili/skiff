@@ -12,6 +12,7 @@ struct ControlView: View {
           if !model.fleet.isMember { Welcome(model: model) }
           else if model.fleet.isPending { Waiting(model: model) }
           else if let approver = model.fleet.approver { Confirming(fleet: model.fleet, approver: approver) }
+          else if let step = model.step { BeingControlled(model: model, step: step) }
           else { DevicesView(model: model) }
         }.navigationTitle("Skiff").navigationSubtitle("")
       }
@@ -31,27 +32,29 @@ private struct TitleBar: NSViewRepresentable {
 private struct Welcome: View {
   let model: Model
   @State private var code = ""
+  @State private var hasServer = Fleet.Server.find() != nil
 
   var body: some View {
     if let check = model.fleet.signingIn {
       Harbor(title: "Sign in in your browser", note: "A device you already use then asks about this Mac. Approve it there if it shows the same code: \(check)") { SailButton("Cancel") { model.fleet.cancelSignIn() } }
     } else {
       Harbor(
-        title: "Pair with your Mac", note: "On the Mac you want to control, click the sailboat in the menu bar, choose Pair a Device and click Copy Code.",
+        title: "Welcome to Skiff", note: "Do you already use Skiff on another Mac? Click the sailboat in its menu bar, choose Pair a Device and click Copy Code. Then paste the code here.\(first)",
         warning: model.note ?? model.fleet.note
       ) {
         SecureField("Paste the code here", text: $code).textFieldStyle(.plain).font(.system(size: 15)).foregroundStyle(Color.ink)
           .padding(14).background(Color.sail, in: .rect(cornerRadius: 12)).colorScheme(.light).onSubmit { model.pair(code) }
         SailButton("Pair") { model.pair(code) }.disabled(code.isEmpty || model.isWorking)
-        if Fleet.Server.published != nil {
-          HStack {
-            QuietButton("Sign In") { model.signIn() }
-            QuietButton("Create Account") { model.createAccount() }
-          }.disabled(model.isWorking)
-        }
+        HStack {
+          if isPublished { QuietButton("Sign In") { model.signIn() } }
+          if hasServer { QuietButton(isPublished ? "Create Account" : "This Is My First Mac") { model.createAccount() } }
+        }.disabled(model.isWorking)
       }
     }
   }
+
+  private var isPublished: Bool { Fleet.Server.published != nil }
+  private var first: String { hasServer ? "" : "\n\nIs this your first Mac? Run setup.sh in the Skiff folder first." }
 }
 
 /// This Mac asked to join a group.
@@ -74,6 +77,40 @@ private struct Confirming: View {
       SailButton("It Matches") { fleet.confirm(approver) }
       QuietButton("It Doesn’t Match") { fleet.leave(because: "This Mac wasn’t added, because someone else may have approved it. Before you sign in again, open your account page and remove every device you don’t know.") }
     }
+  }
+}
+
+/// Whether other devices may control this Mac, and what macOS has to allow for that.
+private struct BeingControlled: View {
+  let model: Model, step: Model.Step
+
+  var body: some View {
+    switch step {
+    case .question:
+      Harbor(title: "Let your other devices control this Mac?", note: "They can then see its screen, use its mouse and keyboard, and open a terminal. You can change this at any time: click the sailboat in the menu bar.", warning: model.fleet.note) {
+        SailButton("Allow") { model.onAnswer(true) }
+        QuietButton("Not Now") { model.onAnswer(false) }
+      }
+    case .permissions:
+      TimelineView(.periodic(from: .now, by: 1)) { _ in
+        let hasScreen = Permissions.hasScreen, hasAccessibility = Permissions.hasAccessibility, isDone = hasScreen && hasAccessibility
+        Harbor(title: isDone ? "This Mac is ready" : "Two things to allow", note: isDone ? "Your other devices can now connect to it." : "Turn on Skiff in System Settings for each of these. Then reopen Skiff here, because macOS only tells it about the screen after that.", warning: model.note) {
+          HStack(spacing: 14) {
+            SailButton(isDone ? "Done" : "Reopen Skiff") { if isDone { model.step = nil } else { model.reopen() } }.frame(width: 240)
+            if !isDone { QuietButton("Later") { model.step = nil } }
+          }
+        } content: {
+          VStack(spacing: 8) {
+            Card(symbol: "cursorarrow.click", title: "Accessibility", detail: "To use this Mac’s mouse and keyboard") { permission(hasAccessibility, Permissions.askForAccessibility) }
+            Card(symbol: "rectangle.inset.filled.badge.record", title: "Screen & System Audio Recording", detail: "To see this Mac’s screen and hear its sound") { permission(hasScreen, Permissions.askForScreen) }
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func permission(_ isGiven: Bool, _ ask: @escaping () -> Void) -> some View {
+    if isGiven { Label("Allowed", systemImage: "checkmark.circle.fill") } else { Button("Allow…", action: ask) }
   }
 }
 

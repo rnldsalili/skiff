@@ -58,8 +58,8 @@ else echo "No Android device found over USB. Connect one with USB debugging on a
 
 cat <<'TEXT'
 
-Done. Now click the sailboat in the menu bar:
-  1. Turn on Allow This Mac to Be Controlled. Allow Skiff under Accessibility and Screen Recording when macOS asks, then quit and reopen Skiff.
-  2. Choose Pair a Device and scan the code with Skiff on your phone or tablet.
-     To use another Mac, copy "mac/Skiff.app" to it, choose Control Another Mac there and paste the code.
+Done. Now:
+  1. Follow the steps in Skiff's window. If this is the first Mac you use it on, click This Is My First Mac there.
+  2. Click the sailboat in the menu bar, choose Pair a Device and scan the code with Skiff on your phone or tablet.
+     To use another Mac, copy "mac/Skiff.app" to it, open it there and paste the code.
 TEXT

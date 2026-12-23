@@ -40,10 +40,11 @@ During setup, it asks for a Cloudflare TURN key. This turns on a relay so your d
 
 ### 2. Allow your Mac to be controlled
 
-1. Click the sailboat in the Mac's menu bar.
-2. Turn on **Allow This Mac to Be Controlled**.
-3. When macOS asks, allow Skiff under **Accessibility** and **Screen & System Audio Recording**.
-4. Quit Skiff and open it again.
+1. In Skiff's window, click **This Is My First Mac**, then **Allow**.
+2. Allow **Accessibility** and **Screen & System Audio Recording**. Skiff opens the right settings for each.
+3. Click **Reopen Skiff**.
+
+You can turn this off or on later: click the sailboat in the Mac's menu bar and choose **Allow This Mac to Be Controlled**.
 
 ### 3. Pair your phone or tablet
 
@@ -57,9 +58,8 @@ Skiff connects to your Mac right away. Next time, find your Mac under **My devic
 1. Copy `mac/Skiff.app` to the other Mac's Applications folder and open it. If you built Skiff on a Mac with Apple silicon, it won't run on an Intel Mac.
 2. macOS blocks it the first time. Open **System Settings > Privacy & Security** and choose **Open Anyway**.
 3. On the first Mac, click the sailboat, choose **Pair a Device**, then click **Copy Code**.
-4. On the other Mac, click the sailboat, choose **Control Another Mac**, paste the code and click **Pair**.
-
-The other Mac can now control the first one. To control the other Mac too, follow [step 2](#2-allow-your-mac-to-be-controlled) on it.
+4. On the other Mac, paste the code into Skiff's window and click **Pair**.
+5. Skiff asks whether your other devices may control this Mac too. If you want that, click **Allow** and follow the steps in the window.
 
 ### Update Skiff
 

@@ -4,7 +4,12 @@ import SwiftUI
 
 /// What the control window shows: how to get into a group, the devices in it, or a session with one of them.
 @MainActor @Observable final class Model {
+  /// What is left to decide or allow before other devices can control this Mac.
+  enum Step { case question, permissions }
+
   let fleet: Fleet
+  var step: Step?
+  @ObservationIgnored var onAnswer: (_ isAllowed: Bool) -> Void = { _ in }
   private(set) var session: Session?
   private(set) var isWorking = false
   var note: String?
@@ -30,10 +35,12 @@ import SwiftUI
   }
 
   func pair(_ code: String) { attempt { try await self.fleet.join(PairingCode(code)) } }
-  func createAccount() { attempt { if let server = Fleet.Server.published { try await self.fleet.create(on: server) } } }
+  func createAccount() { attempt { if let server = Fleet.Server.find() { try await self.fleet.create(on: server) } } }
   func signIn() { attempt { if let server = Fleet.Server.published { NSWorkspace.shared.open(try self.fleet.startSignIn(on: server)) } } }
   func openAccountPage() { attempt { NSWorkspace.shared.open(try await self.fleet.accountPage()) } }
   func deleteAccount() { attempt { try await self.fleet.deleteAccount() } }
+
+  func reopen() { attempt { try reopenSkiff() } }
 
   private func attempt(_ body: @escaping () async throws -> Void) {
     note = nil

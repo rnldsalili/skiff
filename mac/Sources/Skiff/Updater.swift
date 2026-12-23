@@ -31,10 +31,7 @@ import SkiffCore
     guard let newer else { return }
     isBusy = true
     defer { isBusy = false }
-    let app = Bundle.main.bundleURL
-    try await newer.install(from: server, key: key, over: app)
-    // Waits for this copy to quit, because macOS would only bring it to the front.
-    try Process.run(URL(filePath: "/bin/sh"), arguments: ["-c", "while kill -0 $0 2>/dev/null; do sleep 0.2; done; open \"$1\"", String(ProcessInfo.processInfo.processIdentifier), app.path])
-    NSApp.terminate(nil)
+    try await newer.install(from: server, key: key, over: Bundle.main.bundleURL)
+    try reopenSkiff()
   }
 }
