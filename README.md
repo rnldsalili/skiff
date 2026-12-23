@@ -1,90 +1,189 @@
 # Skiff
 
-Control your Mac from your Android phone or tablet, or from another Mac.
+Control your Mac from an Android phone or tablet, or from another Mac.
 
 ![The phone app and the pairing window on the Mac](screens.png)
 
-- `mac/`: one Swift app for macOS 15 or later. It sits in the menu bar, and a Mac can be controlled, control another Mac, or both.
-- `android/`: the remote in Kotlin and Jetpack Compose, for phones, tablets and desktop windows. Needs Android 11 or later on a 64-bit ARM device.
-- `worker/`: Cloudflare Worker that keeps the list of your devices and introduces them to each other. After that they talk directly, or through Cloudflare's relay when a network blocks direct connections. It also serves the web pages.
+With Skiff you can:
 
-Screen, input, terminal, clipboard, sound and files are encrypted between the two devices. Cloudflare can't read them. The Worker does see your devices' names, when they are online and how they connect.
+- see your Mac's screen and use its mouse and keyboard
+- type commands in a terminal on your Mac
+- copy text between your devices
+- send files to your Mac
+- hear your Mac's sound
+
+A small service on your own Cloudflare account helps your devices find each other. After that, they connect directly when they can, and everything you see, type, copy, hear or send is encrypted between them.
+
+**On this page:** [Set up](#set-up) · [Use it](#use-it) · [Your devices](#your-devices) · [Privacy](#privacy) · [Limits](#limits) · [Share it with others](#share-it-with-others) · [For developers](#for-developers)
 
 ## Set up
 
-You need Xcode, Android Studio, Node.js and a Cloudflare account.
+### What you need
 
-1. Turn on USB debugging on the phone or tablet and connect it by USB. Skip this if you only use other Macs.
-2. Run `./setup.sh`. It deploys the Worker, then builds the apps and installs Skiff here and on the Android device. It also asks for a TURN key, which turns on the relay. Press Return to skip that.
-3. Click the sailboat in the menu bar and turn on **Allow This Mac to Be Controlled**. Allow Skiff under Accessibility and Screen & System Audio Recording, then quit and reopen it.
-4. Choose **Pair a Device** in the same menu, and scan the code with the phone or tablet.
-5. For another Mac, copy `mac/Skiff.app` to its Applications folder and open it there. The first time, macOS blocks it: choose Open Anyway under System Settings > Privacy & Security. Then click the sailboat there, choose **Control Another Mac**, and paste the code from **Copy Code** in the pairing window. To control that Mac too, turn on **Allow This Mac to Be Controlled** on it.
+- A Mac running macOS 15 or later
+- An Android phone or tablet running Android 11 or later (64-bit ARM), or a second Mac
+- [Xcode](https://developer.apple.com/xcode/), [Android Studio](https://developer.android.com/studio) and [Node.js](https://nodejs.org) on the Mac you set up first
+- A [Cloudflare](https://www.cloudflare.com) account, which helps your devices find each other
 
-Run `./setup.sh` again to update, and copy the app to your other Macs again. Do it at the Mac itself: macOS asks for the permissions again after each update.
+### 1. Install Skiff
 
-## Devices
+1. If you use an Android phone or tablet, turn on USB debugging and connect it to the Mac with a USB cable. Skip this if you only use Macs.
+2. Open Terminal in this folder on the Mac and run:
 
-Every device has its own key. A new one gets in with a code from a device you already use, and each code works once, for 10 minutes. Every Mac keeps its own list of the devices it trusts, so nobody can add one through Cloudflare.
+   ```sh
+   ./setup.sh
+   ```
 
-**My devices** shows which Macs are online, and lets you connect, rename and remove. If you lose a phone, remove it there from any other device: that ends its session and locks it out for good, together with the passkeys added from it.
+The script sets up your Cloudflare service, then builds Skiff and installs it on this Mac and the connected Android device.
 
-## Use
+During setup, it asks for a Cloudflare TURN key. This turns on a relay so your devices can still connect when a network blocks direct connections. Press Return to skip it. You can add it later by running `./setup.sh` again.
 
-### With your fingers
+### 2. Allow your Mac to be controlled
 
-| On the phone or tablet | On the Mac |
+1. Click the sailboat in the Mac's menu bar.
+2. Turn on **Allow This Mac to Be Controlled**.
+3. When macOS asks, allow Skiff under **Accessibility** and **Screen & System Audio Recording**.
+4. Quit Skiff and open it again.
+
+### 3. Pair your phone or tablet
+
+1. On the Mac, click the sailboat and choose **Pair a Device**.
+2. Open Skiff on your phone or tablet, tap **Scan code** and scan the code. If you can't scan it, choose **Copy Code** on the Mac, send yourself the code and enter it on the device.
+
+Skiff connects to your Mac right away. Next time, find your Mac under **My devices** and tap **Connect**.
+
+### Add another Mac
+
+1. Copy `mac/Skiff.app` to the other Mac's Applications folder and open it. If you built Skiff on a Mac with Apple silicon, it won't run on an Intel Mac.
+2. macOS blocks it the first time. Open **System Settings > Privacy & Security** and choose **Open Anyway**.
+3. On the first Mac, click the sailboat, choose **Pair a Device**, then click **Copy Code**.
+4. On the other Mac, click the sailboat, choose **Control Another Mac**, paste the code and click **Pair**.
+
+The other Mac can now control the first one. To control the other Mac too, follow [step 2](#2-allow-your-mac-to-be-controlled) on it.
+
+### Update Skiff
+
+Run `./setup.sh` again, then copy `mac/Skiff.app` to your other Macs again. Do this while sitting at each Mac, because macOS asks for the permissions again after every update.
+
+## Use it
+
+### With your fingers on Android
+
+Your phone or tablet screen works like a trackpad.
+
+| Do this | On the Mac |
 | --- | --- |
 | Slide one finger | Move the pointer |
-| Tap, double-tap | Click, double-click |
+| Tap or double-tap | Click or double-click |
 | Hold, then move | Drag |
 | Tap with two fingers | Right-click |
 | Slide two fingers | Scroll |
-| Pinch | Nothing. It zooms your view, and only that part is sent |
-| **Fit window** | Reshapes the front window to fit your screen. Tap again to put it back |
-| **Terminal** | Opens a shell, sent as text, so it stays quick on a bad connection |
+
+Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only sends the part you're looking at, so small text stays sharp.
 
 ### With a mouse, trackpad, pen or keyboard on Android
 
-The pointer goes where you point, and every mouse button, the wheel and modifier-clicks work. Hold Ctrl and turn the wheel to zoom. When zoomed in, move towards an edge to see more. An attached keyboard types on the Mac right away.
+- The Mac's pointer goes where you point. Left, right and middle mouse buttons, the scroll wheel and clicks with a key held down work.
+- Hold Ctrl and turn the wheel to zoom. When zoomed in, move towards an edge to see the rest of the screen.
+- An attached keyboard types on the Mac right away.
 
 ### From another Mac
 
-Everything you do in the window happens on the other Mac, including shortcuts such as ⌘Q. Pinch to zoom. macOS keeps ⌘Tab, ⌘Space and the like for itself until you click the ⌘ button in the toolbar and allow Skiff under Accessibility. To leave, click outside the window.
+- Everything you do in Skiff's window happens on the other Mac, including shortcuts such as ⌘Q.
+- Pinch to zoom in on your own view.
+- Click outside the window to go back to your own Mac.
+- ⌘Tab, ⌘Space and similar shortcuts stay on your own Mac at first. To send them too, click **Allow ⌘Tab** (the ⌘ button in the toolbar) and allow Skiff under **Accessibility**.
 
-### On both
+### Tools on Android and Mac
 
-- **Clipboard:** send yours to the Mac, or get the Mac's. It never happens by itself. Text only.
-- **Files:** share them to Skiff or choose More > Send files on Android, or drop them on the window on a Mac. They land in the Mac's Downloads folder.
-- **Sound:** off until you turn it on. The Mac's own speakers keep playing.
-- **Displays:** pick which one to see when the Mac has more than one.
-- **Lock When a Device Disconnects**, in the Mac's menu, locks the screen when you leave, or half a minute after the connection drops.
+- **Fit a window to your screen:** tap **Fit window** on Android, or click **Fit Window** in the toolbar on a Mac. It reshapes the Mac's front window to match your screen. Choose it again to put the window back.
+- **Open a terminal:** choose **Terminal** to type commands instead of viewing the screen. Because it only sends text, it stays quick on a slow connection, and keeps running if the connection drops.
+- **Copy text:** on Android, choose **More > Send clipboard** or **More > Get clipboard**. On a Mac, click **Send Clipboard** or **Get Clipboard** in the toolbar. Skiff only copies text, and never does it on its own.
+- **Send files:** on Android, choose **More > Send files**, or share files to Skiff from another app. On a Mac, drop files on the window or choose **More > Send Files**. Files arrive in the controlled Mac's `Downloads` folder.
+- **Hear sound:** sound starts muted. Turn it on with **sound** (or **More > Turn sound on**) on Android, or **Sound** in the toolbar on a Mac. The Mac's own speakers keep playing.
+- **Switch displays:** if the Mac has more than one display, pick the one you want under **More** on Android or **Display** in the toolbar on a Mac.
+- **Lock the Mac when you leave:** turn on **Lock When a Device Disconnects** in that Mac's Skiff menu. It locks as soon as you leave, or 30 seconds after the connection drops.
 
-## Share it with others
+## Your devices
 
-`./publish.sh 1.1` builds version 1.1 of both apps with your Worker built in and puts them on the Worker's web page. People download Skiff there and make their own account in the app, without Cloudflare or any of the tools above. The first time, it asks for the name and contact on the privacy page, and how many hours a day each account, and all of them together, may use the relay, because you pay for that. Turn on billing alerts in Cloudflare's dashboard too.
+**My devices** shows which Macs are online. You can connect to, rename or remove a device there.
 
-- An account is a group of devices. Nobody sees another account's.
-- A passkey is optional. With one you can sign in on the web page to remove a lost device, delete the account, or ask to add a device. A device you already use must still approve it, and each of the two shows a code to compare, so nobody can slip in between.
-- Skiff looks for updates once a day and installs them when you say so.
-- Back up `~/Library/Application Support/Skiff/release`. Without the keys in it nobody can get another update from you.
-- The Mac app isn't notarized, so macOS makes people choose Open Anyway the first time.
+To add a device, you need a code from one you already use. Each code works once, for up to 10 minutes. Keep the pairing window or screen open until the new device has joined.
+
+**Lost a phone or Mac?** Remove it under **My devices** on any other device. That ends its connection right away and locks it out for good. Any passkeys added from it stop working too.
+
+## Privacy
+
+Your screen, clicks, typing, terminal, copied text, sound and files are encrypted between your two devices. Cloudflare can't read them, even when they pass through its relay.
+
+The Cloudflare service does see your devices' names, when they are online and how they connect.
+
+Every device has its own key, and each Mac keeps its own list of the devices it trusts. Nobody can add a device to that list through Cloudflare.
 
 ## Limits
 
-- The Mac must be awake. While it may be controlled, Skiff keeps it awake when it is plugged in or a device is connected. On battery with no device connected it can fall asleep, and closing the lid may put it to sleep at any time.
-- After a restart, someone has to unlock the Mac in person first (FileVault).
-- One device controls a Mac at a time.
-- Files go to the Mac only, one after another. If you leave the app, the rest waits until you come back.
-- An account holds at most 20 devices.
+- **The Mac must be awake.** While **Allow This Mac to Be Controlled** is on, Skiff keeps the Mac awake if it is plugged in or a device is connected. On battery with no device connected, it can fall asleep. Closing the lid may put it to sleep at any time.
+- **After a restart, someone must unlock the Mac in person.** FileVault, the Mac's disk encryption, keeps macOS locked until then.
+- **Only one device can control a Mac at a time.**
+- **Files only go to the Mac**, one after another. On Android, if you leave the app, the remaining files wait until you come back.
+- **You can have up to 20 devices** in an account.
 
-## Test
+## Share it with others
+
+You can publish Skiff on your Cloudflare Worker's web page so other people can download it and create their own account. They don't need Cloudflare or any developer tools.
+
+After you have run `./setup.sh`, pick a version number and run:
 
 ```sh
-(cd worker && npm test)
-(cd mac && swift test --disable-keychain)
-(cd android && ./gradlew testDebugUnitTest)             # needs JAVA_HOME; setup.sh shows the usual path
-(cd android && ./gradlew connectedDebugAndroidTest)     # needs a device or emulator
-(cd mac && swift run --disable-keychain -c release Bench 1500 80 1)   # kbps, round trip ms, loss %
+./publish.sh 1.1
 ```
 
-If you move this folder after building, delete `mac/.build` first. Its cached files only work in the old place.
+The first time, it asks for:
+
+- the name and contact to show on the public privacy page
+- how many hours a day the relay may be used, per account and for all accounts together
+
+**You pay Cloudflare for what people use**, mostly the relay. Turn on billing alerts in Cloudflare's dashboard.
+
+**Back up `~/Library/Application Support/Skiff/release`.** It holds the keys that sign your updates. Without them, people who installed Skiff can't get another update from you.
+
+What people using your Skiff should know:
+
+- An account is a group of devices. Nobody can see another account's devices.
+- Skiff checks for updates once a day and asks before installing one.
+- The first time they open the Mac app, macOS blocks it because it isn't notarized by Apple. They go to **System Settings > Privacy & Security** and choose **Open Anyway**.
+- A passkey is optional. With one, they can sign in on the web page to remove a lost device, delete the account or ask to add a new device.
+- A device added with a passkey still has to be approved on a device they already use. Both devices show a code to compare, so nobody can slip in between.
+
+## For developers
+
+| Folder | What it is |
+| --- | --- |
+| `mac/` | The Mac app, in Swift. The same app can control a Mac, be controlled, or both. |
+| `android/` | The Android app for phones, tablets and desktop windows, in Kotlin and Jetpack Compose. |
+| `worker/` | The Cloudflare Worker. It keeps the list of devices, introduces them to each other and serves the web pages. |
+
+Once the Worker introduces two devices, they talk directly, or through Cloudflare's relay when a network blocks direct connections.
+
+### Test
+
+Run these from this folder:
+
+```sh
+# Cloudflare Worker
+(cd worker && npm test)
+
+# Mac app
+(cd mac && swift test --disable-keychain)
+
+# Android unit tests (needs JAVA_HOME; setup.sh shows the usual path)
+(cd android && ./gradlew testDebugUnitTest)
+
+# Android tests on a connected device or emulator
+(cd android && ./gradlew connectedDebugAndroidTest)
+
+# Speed on a simulated network: 1500 kbps, 80 ms round trip, 1% loss
+(cd mac && swift run --disable-keychain -c release Bench 1500 80 1)
+```
+
+If you move this folder after building, delete `mac/.build` first. Its cached files only work in the old location.
