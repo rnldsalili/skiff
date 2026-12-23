@@ -1,6 +1,6 @@
 // What belongs to no single account, or leads to one: passkeys, one-time codes and today's sign-ups.
 import { DurableObject } from "cloudflare:workers";
-import { hash, random } from "./common.js";
+import { hash, random, SIGNED_OUT } from "./common.js";
 
 const SIGNUPS_PER_ADDRESS = 5;
 
@@ -57,10 +57,13 @@ export class Directory extends DurableObject {
   passkey(id) { return this.sql("SELECT * FROM passkeys WHERE id = ?", id)[0]; }
   passkeys(group) { return this.sql('SELECT id, at, by FROM passkeys WHERE "group" = ? ORDER BY at', group); }
 
-  addPasskey(group, by, { id, key, alg, counter }) {
-    if (this.passkey(id) || this.passkeys(group).length >= 10) return false;
+  /** Checks the session here, because the device can be removed while its browser is still answering. Returns [status, reason] if it refuses. */
+  async addPasskey(code, { id, key, alg, counter }) {
+    const session = await this.find("session", code);
+    if (!session) return SIGNED_OUT;
+    const { group, by } = session;
+    if (this.passkey(id) || this.passkeys(group).length >= 10) return [409, "This passkey can’t be added. Either it’s here already, or you have 10, which is the most."];
     this.sql("INSERT INTO passkeys VALUES (?, ?, ?, ?, ?, ?, ?)", id, group, key, alg, counter, Date.now(), by);
-    return true;
   }
 
   /** A counter that does not go up means that somebody copied the passkey. */

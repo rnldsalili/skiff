@@ -11,6 +11,8 @@ export const same = (a, b) => {
   return x.byteLength === y.byteLength && crypto.subtle.timingSafeEqual(x, y);
 };
 
+export const SIGNED_OUT = [401, "You were signed out. Sign in again."];
+
 /** Fits a name for showing, or returns "" when nothing readable is left. */
 export const cleanName = (name) => (typeof name === "string" ? [...name.replace(/\p{C}/gu, "").trim()].slice(0, 40).join("").trim() : "");
 

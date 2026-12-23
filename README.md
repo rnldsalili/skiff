@@ -102,7 +102,7 @@ Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only se
 - **Send files:** on Android, choose **More > Send files**, or share files to Skiff from another app. On a Mac, drop files on the window or choose **More > Send Files**. Files arrive in the controlled Mac's `Downloads` folder.
 - **Hear sound:** sound starts muted. Turn it on with **sound** (or **More > Turn sound on**) on Android, or **Sound** in the toolbar on a Mac. The Mac's own speakers keep playing.
 - **Switch displays:** if the Mac has more than one display, pick the one you want under **More** on Android or **Display** in the toolbar on a Mac.
-- **Lock the Mac when you leave:** turn on **Lock When a Device Disconnects** in that Mac's Skiff menu. It locks as soon as you leave, or 30 seconds after the connection drops.
+- **Lock the Mac when you leave:** turn on **Lock When a Device Disconnects** in that Mac's Skiff menu. It locks as soon as you leave, or 30 seconds after the connection drops. This doesn't lock out your paired devices: they can still open a terminal while the Mac is locked.
 
 ## Your devices
 
@@ -110,7 +110,7 @@ Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only se
 
 To add a device, you need a code from one you already use. Each code works once, for up to 10 minutes. Keep the pairing window or screen open until the new device has joined.
 
-**Lost a phone or Mac?** Remove it under **My devices** on any other device. That ends its connection right away and locks it out for good. Any passkeys added from it stop working too.
+**Lost a phone or Mac?** Remove it under **My devices** on any other device. That ends its connection right away and locks it out for good. Any passkeys added from it stop working too. Then check the list for devices you don't recognize and remove those as well: whoever had the lost one may have added them, and they keep their access.
 
 ## Privacy
 
@@ -187,3 +187,7 @@ Run these from this folder:
 ```
 
 If you move this folder after building, delete `mac/.build` first. Its cached files only work in the old location.
+
+## License
+
+Skiff is under the [MIT License](LICENSE). The fonts and xterm.js that come with it have their own licenses, which are included.

@@ -1,5 +1,5 @@
 // Introduces the devices of an account to each other. Their messages are signed, so this only passes them on.
-import { bearer, hash, isHex, readDevice, same } from "./common.js";
+import { bearer, hash, isHex, readDevice, same, SIGNED_OUT } from "./common.js";
 import { readNewPasskey, readSignIn } from "./passkeys.js";
 
 export { Directory } from "./directory.js";
@@ -78,7 +78,7 @@ async function answer(request, env) {
 
   // From here on it is the account page that asks.
   const route = [method, area, ...(id === undefined ? [] : [id])].join(" ");
-  const mine = async () => (await directory.find("session", bearer(request))) ?? check([401, "You were signed out. Sign in again."]);
+  const mine = async () => (await directory.find("session", bearer(request))) ?? check(SIGNED_OUT);
 
   if (route === "POST session") {
     const link = await directory.take("link", String((await readBody(request)).code));
@@ -91,9 +91,9 @@ async function answer(request, env) {
     return reply(200, isNew ? { ...options, user: (await hash(`skiff2|user|${group}`)).slice(0, 32), known: (await directory.passkeys(group)).map((p) => p.id) } : options);
   }
   if (route === "POST passkeys") {
-    const { group, by } = await mine(), { challenge, passkey } = await readNewPasskey(await readBody(request), url).catch(refusePasskey);
+    const { group } = await mine(), { challenge, passkey } = await readNewPasskey(await readBody(request), url).catch(refusePasskey);
     if ((await directory.take("challenge", challenge))?.group !== group) refusePasskey();
-    if (!(await directory.addPasskey(group, by, passkey))) throw new Refusal(409, "This passkey can’t be added. Either it’s here already, or you have 10, which is the most.");
+    check(await directory.addPasskey(bearer(request), passkey));
     await groupOf(group).setPasskeys((await directory.passkeys(group)).length);
     return reply(201);
   }

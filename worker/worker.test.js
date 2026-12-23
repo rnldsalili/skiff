@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { request as httpRequest } from "node:http";
 import { spawn } from "node:child_process";
 import { createECDH, createHash, createHmac, createPrivateKey, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { rmSync } from "node:fs";
@@ -492,6 +493,21 @@ test("a removed device or passkey takes everything it opened along", async () =>
   assert.deepEqual([await status(macPage), await status(kept.session)], [200, 200]);
 });
 
+test("a device removed while it adds a passkey ends up with none", async () => {
+  const { mac, phone } = await account(), session = await webSession(phone), passkey = new Passkey();
+  const body = JSON.stringify(passkey.created(await challenge("create", session)));
+  const slow = httpRequest(`${site("closed")}/v2/passkeys`, { method: "POST", headers: { Authorization: `Bearer ${session}`, "Content-Length": body.length, "CF-Connecting-IP": "10.9.9.9" } });
+  const answered = new Promise((resolve, reject) => slow.on("response", (res) => resolve(res.resume().statusCode)).on("error", reject));
+  slow.write(body.slice(0, 10));
+  await tick(300);
+  mac.send({ k: "remove", id: phone.id });
+  await phone.sentAway();
+  await tick();
+  slow.end(body.slice(10));
+  assert.equal(await answered, 401);
+  assert.equal((await signIn(passkey)).status, 403);
+});
+
 test("a device deletes the account, and the last one to leave does too", async () => {
   const one = await account();
   assert.equal((await call("closed", "DELETE", `/v2/groups/${one.group}`, { token: "wrong" })).status, 401);
@@ -510,7 +526,7 @@ test("a device deletes the account, and the last one to leave does too", async (
 
 test("whoever was sent away was told why", async () => {
   const codes = (await Promise.all(sentAway)).map((closed) => closed.code);
-  assert.deepEqual(codes, Array(8).fill(4001));
+  assert.deepEqual(codes, Array(9).fill(4001));
 });
 
 test("pages come with strict headers", async () => {
