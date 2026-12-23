@@ -1,0 +1,15 @@
+<!-- Source of Icon.icns. The boat is the one in Look.kt. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="#CBE4EC"/>
+    <path fill="#6BB0C7" d="M0,700 C94,700 162,724 256,724 S418,700 512,700 S674,724 768,724 S930,700 1024,700 V1024 H0 Z"/>
+    <g transform="translate(222,168) scale(5.8)">
+      <path fill="#FFFBF2" d="M53,7 C65,26 75,46 79,68 L53,68 Z M46.5,16 C41,36 32,54 20,68 L46.5,68 Z"/>
+      <path fill="#F0592B" d="M49,4 H50.8 V76 H49 Z M11,75 L89,75 C86,88 79,95 68,95 L32,95 C21,95 14,88 11,75 Z"/>
+      <path fill="#FFFBF2" d="M13.6,79 H86.4 V81.6 H13.6 Z"/>
+    </g>
+    <path fill="#2A7A9E" d="M0,726 C125,726 216,694 341,694 S557,726 682,726 S899,694 1024,694 V1024 H0 Z"/>
+    <path fill="#0B4F74" d="M0,790 C188,790 324,826 512,826 S836,790 1024,790 V1024 H0 Z"/>
+  </g>
+</svg>

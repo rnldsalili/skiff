@@ -1,0 +1,30 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  @font-face { font-family: Symbols; src: url(symbols.woff2) } /* the icons that many shell prompts use */
+  html, body, #screen { height: 100%; margin: 0; background: #081722; overflow: hidden }
+</style>
+<div id="screen"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script>
+  const theme = {
+    background: "#081722", foreground: "#dce8ed", cursor: "#f0592b", selectionBackground: "#2a7a9e80",
+    black: "#1f3c4d", red: "#ff7a59", green: "#7fd6a4", yellow: "#f2c55c", blue: "#6fb7e9", magenta: "#c9a2f2", cyan: "#6fd3d8", white: "#dce8ed",
+    brightBlack: "#6d8a98", brightRed: "#ff9b81", brightGreen: "#a4e6c0", brightYellow: "#f8d98d", brightBlue: "#9acff3", brightMagenta: "#dcc2f8", brightCyan: "#9ce4e7", brightWhite: "#fffbf2",
+  };
+  const term = new Terminal({ fontSize: innerWidth >= 600 ? 14 : 12, fontFamily: "ui-monospace, monospace, Symbols", scrollback: 5000, disableStdin: false, theme });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(document.getElementById("screen"));
+  term.textarea.readOnly = !skiff.hasKeyboard; // on Android typing arrives through the app, so the page must not open its own keyboard
+  term.onData((text) => skiff.write(text)); // answers to programs that ask the terminal a question
+  term.onResize(({ cols, rows }) => skiff.resize(cols, rows));
+  addEventListener("resize", () => fit.fit());
+  // The app calls this with base64, because raw bytes may split a character in two.
+  function put(data) { term.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))); }
+  fit.fit();
+  skiff.ready(term.cols, term.rows);
+</script>

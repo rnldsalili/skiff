@@ -1,0 +1,20 @@
+<!-- The boat from Look.kt at 0.56 size, in the middle where every launcher shows it. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background><color android:color="#0B4F74" /></background>
+    <foreground>
+        <vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:translateX="26" android:translateY="22" android:scaleX="0.56" android:scaleY="0.56">
+                <path android:fillColor="#FFFBF2" android:pathData="M53,7 C65,26 75,46 79,68 L53,68 Z M46.5,16 C41,36 32,54 20,68 L46.5,68 Z" />
+                <path android:fillColor="#F0592B" android:pathData="M11,75 L89,75 C86,88 79,95 68,95 L32,95 C21,95 14,88 11,75 Z" />
+            </group>
+            <path android:fillColor="#2A7A9E" android:pathData="M0,72 C9,72 13,77 22,77 C31,77 35,72 44,72 C53,72 57,77 66,77 C75,77 79,72 88,72 C97,72 101,77 110,77 L110,108 L0,108 Z" />
+        </vector>
+    </foreground>
+    <monochrome>
+        <vector android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <group android:translateX="26" android:translateY="25" android:scaleX="0.56" android:scaleY="0.56">
+                <path android:fillColor="#FFFFFF" android:pathData="M53,7 C65,26 75,46 79,68 L53,68 Z M46.5,16 C41,36 32,54 20,68 L46.5,68 Z M11,75 L89,75 C86,88 79,95 68,95 L32,95 C21,95 14,88 11,75 Z" />
+            </group>
+        </vector>
+    </monochrome>
+</adaptive-icon>
