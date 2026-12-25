@@ -113,7 +113,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       let screen = Screen { [weak self] in self?.show($0, of: $1) } onImage: { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
       self.screen = screen
       MainActor.assumeIsolated { screen.start() }
-      if !AXIsProcessTrusted() { note("To control your Mac, allow Skiff on it under System Settings > Privacy & Security > Accessibility.") }
+      if !ControlPermission.isGiven { note("To control your Mac, allow Skiff on it under System Settings > Privacy & Security > \(ControlPermission.name)\(ControlPermission.canBePartial ? ", for all apps" : "").") }
       if !CGPreflightScreenCaptureAccess() { note("To see your Mac’s screen, allow Skiff on it under System Settings > Privacy & Security > Screen & System Audio Recording.") }
     } else { choose(nil) }
     onConnected()

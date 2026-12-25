@@ -91,7 +91,7 @@ private struct BeingControlled: View {
       }
     case .permissions:
       TimelineView(.periodic(from: .now, by: 1)) { _ in
-        let hasScreen = Permissions.hasScreen, hasAccessibility = Permissions.hasAccessibility, isDone = hasScreen && hasAccessibility
+        let hasScreen = Permissions.hasScreen, hasControl = ControlPermission.isGiven, isDone = hasScreen && hasControl
         Harbor(title: isDone ? "This Mac is ready" : "Two things to allow", note: isDone ? "Your other devices can now connect to it." : "Turn on Skiff in System Settings for each of these. Then reopen Skiff here, because macOS only tells it about the screen after that.", warning: model.note) {
           HStack(spacing: 14) {
             SailButton(isDone ? "Done" : "Reopen Skiff") { if isDone { model.step = nil } else { model.reopen() } }.frame(width: 240)
@@ -99,7 +99,7 @@ private struct BeingControlled: View {
           }
         } content: {
           VStack(spacing: 8) {
-            Card(symbol: "cursorarrow.click", title: "Accessibility", detail: "To use this Mac’s mouse and keyboard") { permission(hasAccessibility, Permissions.askForAccessibility) }
+            Card(symbol: "cursorarrow.click", title: ControlPermission.name, detail: "To use this Mac’s mouse and keyboard\(ControlPermission.canBePartial ? ". Allow all apps, not only some" : "")") { permission(hasControl, Permissions.askForControl) }
             Card(symbol: "rectangle.inset.filled.badge.record", title: "Screen & System Audio Recording", detail: "To see this Mac’s screen and hear its sound") { permission(hasScreen, Permissions.askForScreen) }
           }
         }
@@ -250,9 +250,9 @@ struct SessionView: View {
               ForEach(session.displays) { display in Toggle(display.name, isOn: Binding { display.id == session.display } set: { _ in session.choose(display.id) }) }
             }.help("Show another display of the other Mac")
           }
-          if !AXIsProcessTrusted() {
-            Button("Allow ⌘Tab", systemImage: "command") { AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary) }
-              .help("Shortcuts like ⌘Tab and ⌘Space stay on this Mac until you allow Skiff under Accessibility")
+          if !ControlPermission.isGiven {
+            Button("Allow ⌘Tab", systemImage: "command") { ControlPermission.ask() }
+              .help("Shortcuts like ⌘Tab and ⌘Space stay on this Mac until you allow Skiff under \(ControlPermission.name)")
           }
           Button("Fit Window", systemImage: "arrow.up.left.and.arrow.down.right.rectangle") { session.screen.fitWindow() }
             .help("Reshape the other Mac’s front window to fit this one. Click again to put it back")

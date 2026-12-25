@@ -99,6 +99,13 @@ final class CoreTests: XCTestCase {
     catch { XCTAssertTrue(error.localizedDescription.contains("internet connection"), error.localizedDescription) }
   }
 
+  func testPermissionTextsNameThePlaceInThisSystem() {
+    func name(_ major: Int, _ minor: Int) -> String { ControlPermission.name(on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
+    XCTAssertEqual([name(15, 6), name(26, 5)], ["Accessibility", "Accessibility"])
+    XCTAssertEqual([name(27, 0), name(27, 2)], ["Device Control and Data Access", "Device Control and Data Access"])
+    XCTAssertEqual([name(27, 3), name(28, 0)], ["System & App Protection Override", "System & App Protection Override"])
+  }
+
   func testDisplaysKeepTheirOwnCoordinates() {
     let main = Display(id: 1, name: "Main", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), scale: 2)
     let left = Display(id: 2, name: "Left", frame: CGRect(x: -1920, y: -98, width: 1920, height: 1080), scale: 1)

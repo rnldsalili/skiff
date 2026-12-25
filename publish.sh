@@ -12,21 +12,12 @@ wrangler() { (cd worker && node_modules/.bin/wrangler "$@"); }
 step() { print -P "\n%B$1%b"; }
 
 step "1/4  Release keys"
-if [[ ! -f "$keys/update.pem" ]]; then
-  (umask 077; mkdir -p "$keys"; openssl ecparam -name prime256v1 -genkey -noout -out "$keys/update.pem")
-fi
-if [[ ! -f "$keys/android.keystore" ]]; then
-  (umask 077; openssl rand -hex 24 > "$keys/android.password")
-  "$JAVA_HOME/bin/keytool" -genkeypair -keystore "$keys/android.keystore" -alias skiff -keyalg RSA -keysize 4096 -validity 10950 \
-    -dname "CN=Skiff" -storepass:file "$keys/android.password" -keypass:file "$keys/android.password"
-  chmod 600 "$keys/android.keystore"
-fi
-echo "Back up $keys. Without these keys the people who installed Skiff can never get another update."
+./keys.sh
 
 step "2/4  Mac and Android apps"
 export SKIFF_SERVER="$url" SKIFF_VERSION="$version" SKIFF_BUILD=$(( $(date +%s) / 60 ))
 export SKIFF_RELEASE_KEY=$(openssl ec -in "$keys/update.pem" -pubout -outform DER 2>/dev/null | tail -c 65 | base64)
-export SKIFF_KEYSTORE="$keys/android.keystore" SKIFF_KEYSTORE_PASSWORD=$(<"$keys/android.password")
+export SKIFF_ANDROID_ID=$(<"$keys/android.id") SKIFF_KEYSTORE="$keys/android.keystore" SKIFF_KEYSTORE_PASSWORD=$(<"$keys/android.password")
 mac/build.sh
 (cd android && ./gradlew -q :app:assembleRelease)
 

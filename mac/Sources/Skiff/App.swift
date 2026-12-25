@@ -67,7 +67,7 @@ import UserNotifications
     if case .connected = state { add(menu, "Disconnect", "xmark.circle", #selector(disconnect)) }
     if host.isAllowed {
       if !Permissions.hasScreen { add(menu, "Allow Screen Recording…", "exclamationmark.triangle", #selector(allowScreen)) }
-      if !Permissions.hasAccessibility { add(menu, "Allow Accessibility…", "exclamationmark.triangle", #selector(askForAccessibility)) }
+      if !ControlPermission.isGiven { add(menu, "Allow Mouse and Keyboard…", "exclamationmark.triangle", #selector(askForControl)) }
     }
     if !fleet.requests.isEmpty { add(menu, "A Device Wants to Join…", "person.badge.plus", #selector(showRequests)) }
     menu.addItem(.separator())
@@ -129,7 +129,7 @@ import UserNotifications
 
   private func allow() {
     host.start()
-    if !Permissions.hasScreen || !Permissions.hasAccessibility {
+    if !Permissions.hasScreen || !ControlPermission.isGiven {
       control()
       model.step = .permissions
     }
@@ -164,7 +164,7 @@ import UserNotifications
 
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner] }
 
-  @objc private func askForAccessibility() { Permissions.askForAccessibility() }
+  @objc private func askForControl() { Permissions.askForControl() }
   @objc private func allowScreen() { Permissions.askForScreen() }
   @objc private func toggleLock() {
     host.locksAfterwards.toggle()
@@ -182,7 +182,7 @@ import UserNotifications
       guard let newer = updater.newer else { return }
       let question = NSAlert()
       question.messageText = "Update to Skiff \(newer.version)?"
-      question.informativeText = "Skiff closes and opens again, which disconnects your other devices. macOS may then ask again whether Skiff may see and control this Mac, so do this while you’re sitting at it."
+      question.informativeText = "Skiff closes and opens again, which disconnects your other devices for a moment."
       question.addButton(withTitle: "Update")
       question.addButton(withTitle: "Not Now")
       guard await ask(question) == .alertFirstButtonReturn else { return }

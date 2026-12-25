@@ -39,6 +39,7 @@ TEXT
 fi
 
 step "3/4  Mac app"
+./keys.sh mac
 mac/build.sh
 for id in app.skiff.mac dev.skiff.mac; do osascript -e "quit app id \"$id\"" 2>/dev/null || true; done # dev.skiff.mac is the ID of old installs
 rm -rf /Applications/Skiff.app

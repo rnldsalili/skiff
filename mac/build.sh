@@ -34,7 +34,19 @@ if [[ -n "${SKIFF_SERVER:-}" ]]; then
   plutil -insert SkiffReleaseKey -string "$SKIFF_RELEASE_KEY" $app/Contents/Info.plist
 fi
 
-# Signed for this Mac only, so macOS asks for permissions again after each rebuild, and another Mac warns before opening it.
+# Permissions stay with a certificate. Without one they are for this exact build only, and macOS asks again after the next.
+signer=(--sign -)
+certificate="$HOME/Library/Application Support/Skiff/release/mac.pem"
+if [[ -f "$certificate" ]]; then
+  # In its own keychain, so that macOS doesn't ask for the login password.
+  folder=$(mktemp -d) && keychain="$folder/skiff.keychain-db" && password=$(uuidgen)
+  trap 'security delete-keychain "$keychain"; rmdir "$folder"' EXIT
+  security create-keychain -p "$password" "$keychain"
+  security unlock-keychain -p "$password" "$keychain"
+  security import "$certificate" -k "$keychain" -T /usr/bin/codesign >/dev/null
+  security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+  signer=(--keychain "$keychain" --sign "$(/usr/bin/openssl x509 -in "$certificate" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)")
+fi
 # The hardened runtime keeps other software from loading its code into Skiff. WebRTC needs the exception in Skiff.entitlements, because nothing here is signed by a team.
-codesign --force --deep --options runtime --entitlements Skiff.entitlements --sign - $app
+codesign --force --deep --options runtime --entitlements Skiff.entitlements "${signer[@]}" $app
 echo "Built $PWD/$app"

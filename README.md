@@ -41,7 +41,7 @@ During setup, it asks for a Cloudflare TURN key. This turns on a relay so your d
 ### 2. Allow your Mac to be controlled
 
 1. In Skiff's window, click **This Is My First Mac**, then **Allow**.
-2. Allow **Accessibility** and **Screen & System Audio Recording**. Skiff opens the right settings for each.
+2. Allow the two permissions that Skiff shows, one for the mouse and keyboard and one for the screen and sound. On macOS 27.3 or later, let Skiff control all apps, not only some. Otherwise your clicks and typing don't reach the rest.
 3. Click **Reopen Skiff**.
 
 You can turn this off or on later: click the sailboat in the Mac's menu bar and choose **Allow This Mac to Be Controlled**.
@@ -63,7 +63,7 @@ Skiff connects to your Mac right away. Next time, find your Mac under **My devic
 
 ### Update Skiff
 
-Run `./setup.sh` again, then copy `mac/Skiff.app` to your other Macs again. Do this while sitting at each Mac, because macOS asks for the permissions again after every update.
+Run `./setup.sh` again, then copy `mac/Skiff.app` to your other Macs again. Skiff keeps its permissions. Only the first update from a Skiff without its own certificate needs you at the Mac, because macOS then asks for them once more.
 
 ## Use it
 
@@ -92,7 +92,7 @@ Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only se
 - Everything you do in Skiff's window happens on the other Mac, including shortcuts such as ⌘Q.
 - Pinch to zoom in on your own view.
 - Click outside the window to go back to your own Mac.
-- ⌘Tab, ⌘Space and similar shortcuts stay on your own Mac at first. To send them too, click **Allow ⌘Tab** (the ⌘ button in the toolbar) and allow Skiff under **Accessibility**.
+- ⌘Tab, ⌘Space and similar shortcuts stay on your own Mac at first. To send them too, click **Allow ⌘Tab** (the ⌘ button in the toolbar) and allow Skiff in the settings that open.
 
 ### Tools on Android and Mac
 
@@ -144,6 +144,8 @@ The first time, it asks for:
 - how many hours a day the relay may be used, per account and for all accounts together
 
 **You pay Cloudflare for what people use**, mostly the relay. Turn on billing alerts in Cloudflare's dashboard.
+
+**Register the Android app with Google.** From 2027, Android blocks apps from unregistered developers unless they are installed over USB or the owner of the phone turns on a setting that takes a day. Run `./keys.sh` to see the package name and fingerprint, then enter them in the [Android Developer Console](https://developer.android.com/developer-verification). A limited distribution account is free and covers up to 50 devices. A full account costs $25 once and has no device limit. You don't need this for a phone that you install Skiff on with `setup.sh`.
 
 **Back up `~/Library/Application Support/Skiff/release`.** It holds the keys that sign your updates. Without them, people who installed Skiff can't get another update from you.
 

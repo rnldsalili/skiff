@@ -147,7 +147,7 @@ import SkiffCore
   }
 
   private func startTap() {
-    guard tap == nil, AXIsProcessTrusted() else { return }
+    guard tap == nil, ControlPermission.isGiven else { return }
     let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
     tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap, eventsOfInterest: mask, callback: { _, type, event, context in
       let screen = Unmanaged<RemoteScreen>.fromOpaque(context!).takeUnretainedValue()

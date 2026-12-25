@@ -1,9 +1,9 @@
 import AppKit
+import SkiffCore
 
 @MainActor enum Permissions {
   /// macOS tells a running app about this one only after it was opened again.
   static var hasScreen: Bool { CGPreflightScreenCaptureAccess() }
-  static var hasAccessibility: Bool { AXIsProcessTrusted() }
 
   /// macOS shows its own question only the first time, so this opens the settings too.
   static func askForScreen() {
@@ -12,9 +12,11 @@ import AppKit
     NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
   }
 
-  static func askForAccessibility() {
+  static func askForControl() {
     forgetOldBuild("Accessibility")
-    AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    ControlPermission.ask()
+    // Other apps report that macOS 27.3 doesn't always ask.
+    if ControlPermission.canBePartial { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security")!) }
   }
 
   private static var forgotten: Set<String> = []

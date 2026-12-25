@@ -10,7 +10,7 @@ android {
     namespace = "app.skiff"
     compileSdk = 37
     defaultConfig {
-        applicationId = "app.skiff"
+        applicationId = env("SKIFF_ANDROID_ID").ifEmpty { "app.skiff" }
         minSdk = 30 // Android 11 is the first with low-latency decoding
         targetSdk = 36
         versionCode = env("SKIFF_BUILD").toIntOrNull() ?: 1
