@@ -1,4 +1,4 @@
-// Usage: Bench <kbps> <round trip ms> <loss %> [builtin], or Bench host, control or devices
+// Usage: Bench <kbps> <round trip ms> <loss %> [builtin] [bulk: a download at the same time, or flood: one that holds nothing back], or Bench host, control or devices
 import AppKit
 import SkiffCore
 import WebRTC
@@ -50,7 +50,7 @@ final class Hop {
 }
 
 final class Peer: NSObject, RTCPeerConnectionDelegate {
-  var pc: RTCPeerConnection!, uplink: Uplink?, onCandidate: ((RTCIceCandidate) -> Void)?, onTrack: ((RTCVideoTrack) -> Void)?
+  var pc: RTCPeerConnection!, uplink: Uplink?, onCandidate: ((RTCIceCandidate) -> Void)?, onTrack: ((RTCVideoTrack) -> Void)?, onChannel: ((RTCDataChannel) -> Void)?
   func peerConnection(_ p: RTCPeerConnection, didGenerate c: RTCIceCandidate) { onCandidate?(c) }
   func peerConnection(_ p: RTCPeerConnection, didStartReceivingOn t: RTCRtpTransceiver) { (t.receiver.track as? RTCVideoTrack).map { onTrack?($0) } }
   func peerConnection(_ p: RTCPeerConnection, didChangeLocalCandidate l: RTCIceCandidate, remoteCandidate r: RTCIceCandidate, lastReceivedMs: Int32, changeReason: String) { uplink?.moved() }
@@ -61,7 +61,7 @@ final class Peer: NSObject, RTCPeerConnectionDelegate {
   func peerConnection(_ p: RTCPeerConnection, didChange s: RTCIceConnectionState) {}
   func peerConnection(_ p: RTCPeerConnection, didChange s: RTCIceGatheringState) {}
   func peerConnection(_ p: RTCPeerConnection, didRemove c: [RTCIceCandidate]) {}
-  func peerConnection(_ p: RTCPeerConnection, didOpen d: RTCDataChannel) {}
+  func peerConnection(_ p: RTCPeerConnection, didOpen d: RTCDataChannel) { onChannel?(d) }
 }
 
 let now = { Double(DispatchTime.now().uptimeNanoseconds) / 1e6 }
@@ -143,6 +143,7 @@ toPhone.run(); toMac.run()
 let source = factory.videoSource(forScreenCast: true)
 let feed = ScreenFeed(output: source, pacer: pacer)
 mac.uplink = Uplink(mac.pc, showing: factory.videoTrack(with: source, trackId: "screen"))
+let load = arguments.contains("bulk") || arguments.contains("flood") ? Load(from: mac, to: phone, isPaced: arguments.contains("bulk")) : nil
 var track: RTCVideoTrack?
 phone.onTrack = { track = $0; $0.add(sink) }
 let offer = try await mac.pc.offer(for: none)
@@ -151,6 +152,7 @@ let answer = try await phone.pc.answer(for: none)
 try await phone.pc.setLocalDescription(answer); try await mac.pc.setRemoteDescription(answer)
 while mac.pc.connectionState != .connected { try await Task.sleep(nanoseconds: 5_000_000) }
 mac.uplink?.opened()
+load?.start()
 
 var sent: [Double] = []
 let jump = 420
@@ -159,6 +161,7 @@ for i in 0..<jump + 1 {
   if i == 0 { feed.look(at: Viewport(id: 1, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H)) }
   if i == jump { feed.look(at: Viewport(id: 2, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H)) }
   if i >= 180, i < jump, i % 6 == 0 { feed.expectChange() }
+  if i < 180 || i % 6 == 0 { load?.flow.makeRoom() }
   if i < 180 || i >= jump || i % 6 == 0 { feed.show(p, scale: 1, dirty: i >= 180 && i < jump ? [CGRect(x: 0, y: H - 726, width: W, height: 26), CGRect(x: 0, y: 0, width: 512, height: 32)] : nil); sent.append(now()) } else { sent.append(0) }
   try await Task.sleep(nanoseconds: 16_000_000)
 }
@@ -186,6 +189,7 @@ print("\(builtin ? "built-in" : "low-latency") encoder, \(Int(kbps)) kbps, \(Int
 report("scroll ", 60..<180); report("typing ", 200..<jump); report("jump   ", jump..<jump + 1)
 let still = { () -> [UInt8] in let v = Viewport(id: 0, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H); return luma(feed.preview(screen(jump, side: 1, scroll: 0, typed: 0), v)!) }()
 print("  " + (await stats()))
+if let load { print("  " + load.report()) }
 print("  sharpness after the jump: " + sink.history.prefix(14).map { String(format: "%.0fms %.1fdB", $0.0 - sent[jump], psnr($0.1, still)) }.joined(separator: ", "))
 if let final = sink.last { print(String(format: "  sharpness of the still page %.1f dB | viewport tag on it %d (want 2) | idle traffic %.0f kbps", psnr(final, still), got.last!.tag, Double(toPhone.bytes - settled) * 8 / 1000)) }
 exit(0)

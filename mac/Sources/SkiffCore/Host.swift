@@ -73,6 +73,7 @@ public struct Desk {
   public var downloads = URL.downloadsDirectory
   /// Not in backups, and without a space, which some programs trip over.
   public var pictures = URL.cachesDirectory.appending(path: "app.skiff.mac/pictures")
+  public var home = URL.homeDirectory
   /// ⌃⌘Q. Looking up the key needs the main thread, so this must not run on it.
   public var lock: () -> Void = { DispatchQueue.global().async { Input().key("q", modifiers: ["cmd", "ctrl"]) } }
   public var mission: () -> Void = { NSWorkspace.shared.open(URL(filePath: "/System/Applications/Mission Control.app")) }

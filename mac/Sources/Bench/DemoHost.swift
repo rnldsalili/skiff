@@ -51,6 +51,7 @@ func runDemoHost(url: String, setup: String, folder: URL) -> Never {
   host.desk.clipboard = clipboard
   host.desk.downloads = folder.appending(path: "Downloads")
   host.desk.pictures = folder.appending(path: "Pictures of the screen")
+  host.desk.home = folder
   host.desk.lock = { print("lock") }
   host.desk.mission = { print("mission") }
   host.locksAfterwards = true

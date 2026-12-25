@@ -16,6 +16,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private let signal: (Signal) -> Void
   private let terminals: Terminals, alerts: Alerts, stills: Stills, desk: Desk
   private let pacer = Pacer(), input = Input(), files: FileReceiver
+  private let flow = Flow()
+  private let pipes = OSAllocatedUnfairLock<[String: Pipe]?>(uncheckedState: nil) // nil while the other device may not open any
   private let work = DispatchQueue(label: "app.skiff.input", qos: .userInteractive)
   private let factory: RTCPeerConnectionFactory
   private let feed: ScreenFeed
@@ -95,6 +97,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     sound?.stop()
     feed.stop()
     files.drop()
+    let open = pipes.withLockUnchecked { all in defer { all = nil }; return all }
+    open?.values.forEach { $0.close() }
     if wasConnected { terminals.listen(nil) }
     line.close(heard: why == .lost ? heard.withLock { $0 } : nil)
     work.async { [input] in input.releaseAll() }
@@ -120,8 +124,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       if !ControlPermission.isGiven { note("To control your Mac, allow Skiff on it under System Settings > Privacy & Security > \(ControlPermission.name)\(ControlPermission.canBePartial ? ", for all apps" : "").") }
       if !CGPreflightScreenCaptureAccess() { note("To see your Mac’s screen, allow Skiff on it under System Settings > Privacy & Security > Screen & System Audio Recording.") }
     } else { choose(nil) }
+    pipes.withLockUnchecked { $0 = [:] }
     say(Message(t: "alerts", s: alerts.key, on: alerts.reaches(controller.id)))
-    say(Message(t: "can", m: ["typed", "still"]))
+    say(Message(t: "can", m: ["typed", "still"] + Pipe.labels))
     terminals.listen { [weak self] in self?.say(Message(t: "terminals", d: $0)) }
     onConnected()
   }
@@ -188,6 +193,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     let point = display?.global(x: m.x ?? 0, y: m.y ?? 0) ?? .zero
     func cells(_ size: Double?, _ usual: Double) -> Int { Int(min(max(size ?? usual, 0), 1000)) }
     if ["down", "up", "scroll", "text", "key", "code"].contains(m.t) { feed.expectChange() }
+    if ["move", "down", "up", "scroll", "text", "key", "code"].contains(m.t) { flow.makeRoom() }
     switch m.t {
     case "move": input.move(to: point, number: m.n)
     case "down", "up": input.button(m.b, isDown: m.t == "down", at: point, clicks: m.c ?? 1, modifiers: m.m ?? [], number: m.n)
@@ -241,7 +247,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       if !isListening { DispatchQueue.main.sync { self.opened(); self.isListening = self.isConnected } }
       guard isListening else { return }
       heard.withLock { $0 = Date() }
-      if channel.label == "terminal", buffer.isBinary { return line.write(buffer.data) }
+      if channel.label == "terminal", buffer.isBinary { flow.makeRoom(); return line.write(buffer.data) }
       if channel.label == "files" { return files.take(buffer.data, isBinary: buffer.isBinary) }
       guard let message = try? JSONDecoder().decode(Message.self, from: buffer.data) else { return }
       if trace { print("  got", String(decoding: buffer.data, as: UTF8.self)) }
@@ -274,5 +280,14 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   func peerConnection(_ peer: RTCPeerConnection, didChange state: RTCIceConnectionState) {}
   func peerConnection(_ peer: RTCPeerConnection, didChange state: RTCIceGatheringState) {}
   func peerConnection(_ peer: RTCPeerConnection, didRemove candidates: [RTCIceCandidate]) {}
-  func peerConnection(_ peer: RTCPeerConnection, didOpen channel: RTCDataChannel) {}
+  func peerConnection(_ peer: RTCPeerConnection, didOpen channel: RTCDataChannel) {
+    let label = channel.label
+    let (isWelcome, old) = pipes.withLockUnchecked { all -> (Bool, Pipe?) in
+      guard all != nil, let pipe = Pipe(channel, flow: flow, home: desk.home, terminal: { [terminals] in terminals.folder }) else { return (false, nil) }
+      pipe.onClosed = { [weak self, weak pipe] in self?.pipes.withLockUnchecked { if $0?[label] === pipe { $0?[label] = nil } } }
+      return (true, all?.updateValue(pipe, forKey: label))
+    }
+    old?.close()
+    if !isWelcome { channel.close() }
+  }
 }

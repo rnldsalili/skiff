@@ -1,16 +1,18 @@
 import AppKit
 import SkiffCore
 
-/// Usage: Bench control <code, or - if the folder already joined> <folder> <the demo host's folder> [hold]
+/// Usage: Bench control <code, or - if the folder already joined> <folder> <the demo host's folder> [hold [a port of the host to open here]]
 @MainActor func runControl(code: String, folder: URL, hostFolder: URL, hold: Bool) async -> Never {
   var failures = 0
-  func check(_ name: String, within seconds: Double = 10, _ isDone: () -> Bool) async {
+  func check(_ name: String, within seconds: Double, _ isDone: () -> Bool) async {
     let began = nowMs()
     while !isDone(), nowMs() - began < seconds * 1000 { try? await Task.sleep(for: .milliseconds(20)) }
     let isGood = isDone()
     if !isGood { failures += 1 }
     print(isGood ? "ok  " : "FAIL", name, String(format: "(%.0f ms)", nowMs() - began))
   }
+
+  func check(_ name: String, _ isDone: () -> Bool) async { await check(name, within: 10, isDone) }
 
   let fleet = Fleet(folder: folder)
   fleet.need(.window, true)
@@ -74,6 +76,9 @@ import SkiffCore
     await check("which arrives intact", within: 1) { (try? Data(contentsOf: hostFolder.appending(path: "Downloads/\(name)"))) == bytes }
   }
 
+  await checkFiles(link, hostFolder: hostFolder, check)
+  await checkWeb(link, check)
+
   link.openTerminal(cols: 80, rows: 24)
   await check("opens a terminal") { !terminal.isEmpty }
   link.write(Data("echo $((6*7))x\n".utf8))
@@ -113,6 +118,9 @@ import SkiffCore
   link.showMissionControl()
 
   if hold {
+    let site = CommandLine.arguments.last.flatMap(UInt16.init).map { Far(link, to: $0) }
+    try? await Task.sleep(for: .milliseconds(300))
+    if let site { print("the host’s website is at http://localhost:\(site.port)/") }
     print(failures == 0 ? "holding" : "holding after \(failures) failures")
     while true {
       try? await Task.sleep(for: .milliseconds(100))
