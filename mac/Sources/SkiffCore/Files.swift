@@ -1,13 +1,11 @@
 import Foundation
 import CoreServices
 
-/// What both ends say about a file. Its bytes travel between `file` and `end`.
 private struct Note: Codable {
   var k: String
   var name: String?, size: Int64?, why: String?
 }
 
-/// Saves files from the other device, one at a time. Until a file is complete it has a hidden, temporary name.
 final class FileReceiver {
   var reply: (Data) -> Void = { _ in }
   private let folder: URL
@@ -36,7 +34,6 @@ final class FileReceiver {
     }
   }
 
-  /// The connection ended.
   func drop() { queue.async { self.discard() } }
 
   private func say(_ note: Note) { if let data = try? JSONEncoder().encode(note) { reply(data) } }
@@ -87,7 +84,7 @@ final class FileReceiver {
     self.part = nil
   }
 
-  /// A plain name that stays in the folder, shows up in Finder, and leaves room for a number.
+  /// The other device chose this name, so it must stay in the folder, show up in Finder and leave room for a number.
   static func safe(_ name: String) -> String {
     let last = name.components(separatedBy: CharacterSet(charactersIn: "/\\")).last ?? ""
     let clean = String(String.UnicodeScalarView(last.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) })).replacingOccurrences(of: ":", with: "-")
@@ -101,7 +98,6 @@ final class FileReceiver {
   }
 }
 
-/// Sends files to the other device, one after the other.
 public final class FileSender {
   private let queue = DispatchQueue(label: "app.skiff.sender")
   private let push: (Data, _ isBinary: Bool) -> Bool, waiting: () -> UInt64
@@ -111,7 +107,6 @@ public final class FileSender {
 
   init(push: @escaping (Data, _ isBinary: Bool) -> Bool, waiting: @escaping () -> UInt64) { (self.push, self.waiting) = (push, waiting) }
 
-  /// Reports on the main thread: how far a file is, then a sentence about how it went.
   func send(_ files: [URL], onProgress: @escaping (_ name: String, _ share: Double) -> Void, onDone: @escaping (String) -> Void) {
     for file in files {
       queue.async { [self] in
@@ -140,7 +135,6 @@ public final class FileSender {
     guard let data = try? JSONEncoder().encode(note), push(data, false) else { throw Self.lost }
   }
 
-  /// Throws if the other device gave up on the file.
   private func check() throws {
     let (note, isStopped) = lock.withLock { (answer, self.isStopped) }
     if isStopped { throw Self.lost }

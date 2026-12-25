@@ -1,7 +1,6 @@
 import Foundation
 import Network
 
-/// Keeps this Mac in touch with the Cloudflare Worker, reconnecting until it is stopped.
 final class Meeting {
   enum Refusal { case removed, tooOld }
 

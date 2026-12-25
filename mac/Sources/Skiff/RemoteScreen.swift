@@ -1,15 +1,14 @@
 import AppKit
 import SkiffCore
 
-/// Shows the other Mac and passes on this one's mouse, trackpad and keyboard. Zooming is drawn here at once; the other Mac catches up.
 @MainActor final class RemoteScreen: NSView {
   var onFiles: ([URL]) -> Void = { _ in }
   private let link: MacLink
   private var camera = Camera(), views = Views()
   private let picture = CALayer()
-  private var frameShown: CVPixelBuffer?, frameArea: CGRect? // the newest video frame and the part of the Mac it shows
+  private var frameShown: CVPixelBuffer?, frameArea: CGRect?
   private var asked: Viewport?, isAsking = false
-  private var density = 2.0 // the other Mac's pixels per point
+  private var density = 2.0 // pixels per point
   private var number = 0
   private var keys = Set<UInt16>()
   private var monitor: Any?, tap: CFMachPort?, watchers: [NSObjectProtocol] = []
@@ -59,7 +58,6 @@ import SkiffCore
     CATransaction.commit()
   }
 
-  /// Redraws from what we already have, then asks the other Mac for the sharp version, at most 20 times a second.
   private func changed() {
     place()
     guard !isAsking else { return }
@@ -84,8 +82,6 @@ import SkiffCore
   override func setFrameSize(_ size: NSSize) { super.setFrameSize(size); camera.setRoom(size); changed() }
   override func viewDidEndLiveResize() { super.viewDidEndLiveResize(); changed() }
   override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); changed() }
-
-  // MARK: mouse and trackpad
 
   private func point(_ event: NSEvent) {
     let spot = convert(event.locationInWindow, from: nil)
@@ -122,16 +118,12 @@ import SkiffCore
     changed()
   }
 
-  // MARK: files dropped here
-
   override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation { .copy }
   override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
     guard let files = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !files.isEmpty else { return false }
     onFiles(files)
     return true
   }
-
-  // MARK: keyboard
 
   override var acceptsFirstResponder: Bool { true }
 
@@ -154,7 +146,6 @@ import SkiffCore
     window.makeFirstResponder(self)
   }
 
-  /// With permission, takes the keys that macOS would otherwise use itself, such as ⌘Tab and ⌘Space.
   private func startTap() {
     guard tap == nil, AXIsProcessTrusted() else { return }
     let mask = [CGEventType.keyDown, .keyUp, .flagsChanged].reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
@@ -171,7 +162,6 @@ import SkiffCore
 
   private func stopTap() { tap.map(CFMachPortInvalidate); tap = nil }
 
-  /// Sends a key to the other Mac. Returns false if it is meant for this one.
   private func pass(_ event: NSEvent) -> Bool {
     guard let window, window.isKeyWindow, window.firstResponder === self else { return false }
     var isDown = event.type == .keyDown

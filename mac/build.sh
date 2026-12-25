@@ -1,6 +1,4 @@
 #!/bin/zsh
-# Builds Skiff.app next to this script.
-# publish.sh also sets SKIFF_SERVER, SKIFF_RELEASE_KEY, SKIFF_VERSION and SKIFF_BUILD, which make a build that can sign in and update itself.
 set -euo pipefail
 cd "${0:A:h}"
 build=(swift build --disable-keychain -c release --product Skiff) # SwiftPM can hang on a Keychain prompt; nothing here needs a password

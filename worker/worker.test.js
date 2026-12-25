@@ -79,7 +79,6 @@ class Device {
 
   send(message) { this.ws.send(typeof message === "string" ? message : JSON.stringify(message)); }
 
-  /** Waits for a message of this kind for which `isIt` holds, and takes it and everything before it. */
   async next(k, isIt = () => true) {
     const { ws } = this, find = () => ws.seen.findIndex((m) => m.k === k && isIt(m));
     if (find() < 0) {
@@ -93,7 +92,7 @@ class Device {
 
   state(isIt) { return this.next("state", isIt); }
 
-  /** Waits until the Worker sends this device away for good. The code is checked at the end, because local sockets take ten seconds to close fully. */
+  /** Checks the code at the end, because local sockets take ten seconds to close fully. */
   async sentAway() {
     while (this.ws.readyState === WebSocket.OPEN) await tick(20);
     assert.equal(await this.refusal(), 401);
@@ -101,7 +100,6 @@ class Device {
   }
 }
 
-/** An account with a connected Mac and phone. */
 async function account(server = "closed") {
   const group = randomHex(16), mac = new Device("MacBook", group, server), phone = new Device("Pixel", group, server);
   assert.equal((await mac.create()).status, 201);
@@ -343,7 +341,6 @@ test("holds at most 20 devices and 5 requests", async () => {
   assert.equal((await ask()).status, 409);
 });
 
-/** A passkey kept in software, which signs what a real one would. */
 class Passkey {
   constructor(alg = -7, from = site("closed")) {
     const { publicKey, privateKey } = alg === -7 ? generateKeyPairSync("ec", { namedCurve: "P-256" }) : generateKeyPairSync("rsa", { modulusLength: 2048 });

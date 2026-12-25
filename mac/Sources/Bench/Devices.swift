@@ -1,7 +1,7 @@
 import Foundation
 import SkiffCore
 
-/// `Bench devices <url> <setup secret> <folder>`: pairs, signs in and removes four devices that all live in this process.
+/// Usage: Bench devices <url> <setup secret> <folder>
 @MainActor func runDevices(url: String, setup: String, folder: URL) async -> Never {
   var failures = 0
   func check(_ name: String, within seconds: Double = 10, _ isDone: () -> Bool) async {
@@ -22,7 +22,6 @@ import SkiffCore
   }
   func given(_ page: URL, _ name: String) -> String { String(page.fragment()!.dropFirst(name.count + 1)) }
 
-  /// Does what the account page does after a sign-in there. Its session comes from `member`'s account page instead of a passkey.
   func signIn(_ new: Fleet, throughPageOf member: Fleet) async throws {
     let page = try new.startSignIn(on: .init(url: url, setup: nil)), link = given(try await member.accountPage(), "link")
     struct Opened: Decodable { let session: String }

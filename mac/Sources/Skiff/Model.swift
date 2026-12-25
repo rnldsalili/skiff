@@ -2,9 +2,7 @@ import LocalAuthentication
 import SkiffCore
 import SwiftUI
 
-/// What the control window shows: how to get into a group, the devices in it, or a session with one of them.
 @MainActor @Observable final class Model {
-  /// What is left to decide or allow before other devices can control this Mac.
   enum Step { case question, permissions }
 
   let fleet: Fleet
@@ -21,9 +19,9 @@ import SwiftUI
   func connect(to mac: Fleet.Device) async {
     note = nil
     let context = LAContext()
-    context.touchIDAuthenticationAllowableReuseDuration = 300 // no second prompt right after you unlocked this Mac
+    context.touchIDAuthenticationAllowableReuseDuration = 300
     do { try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "control \(mac.name)") } catch { return note = error.plain("Skiff has to check that it’s you before it connects. Try again.") }
-    guard isShown else { return } // the window was closed meanwhile
+    guard isShown else { return }
     session?.close()
     session = Session(fleet: fleet, mac: mac)
   }

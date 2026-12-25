@@ -3,26 +3,23 @@ import Foundation
 import Observation
 import WebRTC
 
-/// What the two devices tell each other through Cloudflare while connecting. Signed, so nobody in between can swap in their own keys.
+/// Signed, so nobody between the two devices can swap in their own keys.
 struct Signal: Codable {
   var k: String, s: String
   var v: Int?, take: Bool?, sdp: String?, mid: String?, line: Int32?, why: String?
 }
 
-/// This Mac's place in the group of its owner's devices, and its line to the Worker. Use it on the main thread.
+/// Use it on the main thread.
 @Observable public final class Fleet {
-  /// Signals and messages of this version and up are understood.
   static let version = 2
 
   public struct Device: Decodable, Identifiable, Equatable {
     public let id: String, key: String, name: String, kind: String
     let v: Int
     public let online: Bool, host: Bool, busy: String, seen: Double
-    /// Something can connect to it now.
     public var isReady: Bool { online && host }
   }
 
-  /// Another device that signed in and waits for a yes.
   public struct Request: Decodable, Identifiable, Equatable {
     public let id: String, name: String
     let invite: String, proof: String
@@ -50,25 +47,19 @@ struct Signal: Codable {
   public enum Need { case control, window, pairing }
 
   public private(set) var isMember = false
-  /// Another device still has to let this one in.
   public private(set) var isPending = false
   public private(set) var isOnline = false
   public private(set) var name = ""
-  public private(set) var devices: [Device] = [] // the others
+  public private(set) var devices: [Device] = [] // without this Mac
   public private(set) var requests: [Request] = []
   private var trusted: Set<String> = []
-  /// Who let this Mac in after a sign-in, until the user has compared the codes. No device is trusted before that.
+  /// Who let this Mac in after a sign-in. No device is trusted before the user has compared the codes.
   public private(set) var approver: Device?
-  /// The name of a device that signed in and was let in here. Its user now compares this Mac's code.
   public var approved: String?
-  /// Why this Mac is not in a group, or cannot reach it.
   public var note: String?
-  /// The code to compare while a sign-in in the browser is going on.
   public private(set) var signingIn: String?
 
-  /// This Mac left the group, or was removed from it.
   @ObservationIgnored public var onGone: () -> Void = {}
-  /// A device joined with one of our codes.
   @ObservationIgnored public var onJoined: (String) -> Void = { _ in }
   @ObservationIgnored var onChange: [ObjectIdentifier: () -> Void] = [:]
   @ObservationIgnored var toHost: (_ from: Device, Signal, [RTCIceServer]?) -> Void = { _, _, _ in }
@@ -118,9 +109,6 @@ struct Signal: Codable {
     do { try save() } catch { note = error.plain("Skiff couldn’t save its settings. Check that this Mac has free space.") }
   }
 
-  // MARK: being in a group
-
-  /// What setup.sh leaves on the Mac it ran on: where the Worker is, and the secret that lets us create a group there.
   public struct Server: Decodable {
     public let url: String, setup: String?
     public init(url: String, setup: String?) { (self.url, self.setup) = (url, setup) }
@@ -130,7 +118,7 @@ struct Signal: Codable {
       return published
     }
 
-    /// Whether this Mac can start an account there. If nobody answers, trying it tells the user why it fails.
+    /// If nobody answers, trying it tells the user why it fails.
     public func takesAccounts() async -> Bool {
       struct Info: Decodable { let open: Bool }
       if setup != nil { return true }
@@ -138,7 +126,6 @@ struct Signal: Codable {
       return info.open
     }
 
-    /// Only published builds know a Worker of their own.
     public static let published = (Bundle.main.infoDictionary?["SkiffServer"] as? String).map { Server(url: $0, setup: nil) }
   }
 
@@ -177,7 +164,6 @@ struct Signal: Codable {
     try begin(new, isPending: true)
   }
 
-  /// Returns the page to open. Once the user has signed in there, one of their devices still has to approve this one.
   @MainActor public func startSignIn(on server: Server) throws -> URL {
     let new = fresh(url: server.url, group: "", trust: Trust(isUnconfirmed: true))
     signingIn = Self.check(new.key.id)
@@ -212,7 +198,6 @@ struct Signal: Codable {
     reconsider()
   }
 
-  /// The user compared the codes, and this device did let us in.
   public func confirm(_ approver: Device) {
     guard var trust = membership?.trust, let latest else { return }
     trust.confirm(approver.id)
@@ -250,7 +235,6 @@ struct Signal: Codable {
     onGone()
   }
 
-  /// The same server for a browser: `ws` becomes `http`, `wss` becomes `https`.
   static func web(_ url: String) -> String { "http" + url.dropFirst(2) }
 
   private static let unreachable = "Skiff can’t reach its service. Check your internet connection, then try again."
@@ -276,16 +260,12 @@ struct Signal: Codable {
     return page
   }
 
-  // MARK: the line to the Worker
-
-  /// The line is only open while something needs it.
   public func need(_ need: Need, _ isNeeded: Bool) {
     if isNeeded { needs.insert(need) } else { needs.remove(need) }
     if need == .control { send(Frame(k: "host", on: isNeeded)) }
     reconsider()
   }
 
-  /// Says that nobody but `id` can connect without taking over.
   @ObservationIgnored var busy = "" { didSet { if busy != oldValue { send(Frame(k: "busy", by: busy)) } } }
 
   private func reconsider() {
@@ -317,9 +297,8 @@ struct Signal: Codable {
     new.start()
   }
 
-  /// Meets the Worker again from the start, for example because the old line may be dead.
+  /// The old line may be dead without knowing it.
   func reconnect() { hasState = false; meeting?.reconnectNow() }
-  /// After the Mac slept.
   public func woke() { if meeting != nil { reconnect() } }
 
   private func went(_ online: Bool) {
@@ -329,7 +308,6 @@ struct Signal: Codable {
     onChange.values.forEach { $0() }
   }
 
-  /// Whether what we know about the other devices is current.
   var isCurrent: Bool { isOnline && hasState && !isPending && approver == nil }
 
   private func send(_ frame: Frame) {
@@ -389,9 +367,6 @@ struct Signal: Codable {
     onChange.values.forEach { $0() }
   }
 
-  // MARK: letting others in
-
-  /// A new code. It replaces the last one, and works until it is used, closed or ten minutes old.
   public func openInvite() -> PairingCode? {
     guard let membership, !isPending, approver == nil else { return nil }
     let new = PairingCode(url: membership.url, group: membership.group, inviter: membership.key.id)
@@ -436,7 +411,6 @@ struct Signal: Codable {
     if !name.isEmpty { send(Frame(k: "rename", id: id, name: name)) }
   }
 
-  /// The page where the user manages the account and adds a passkey, already signed in.
   @MainActor public func accountPage() async throws -> URL {
     guard isCurrent else { throw Problem(Self.unreachable) }
     let code = await withCheckedContinuation { (waiting: CheckedContinuation<String?, Never>) in

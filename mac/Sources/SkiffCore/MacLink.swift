@@ -2,14 +2,13 @@ import Foundation
 import WebRTC
 import os
 
-/// The viewing end of a connection to one of the group's Macs. Use it on the main thread.
+/// Use it on the main thread.
 public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate, RTCVideoRenderer {
-  /// After `busy` and `ended` nothing happens any more until someone makes a new link.
   public enum Status: Equatable { case connecting, macOffline, connected, busy(by: String), ended(String) }
   public struct Shown: Identifiable, Equatable { public let id: Int, name: String }
 
   public var onStatus: (Status) -> Void = { _ in }
-  /// The size of the other Mac's screen, in points and in pixels across.
+  /// In points, and in pixels across.
   public var onScreen: (CGSize, Int) -> Void = { _, _ in }
   public var onDisplays: (_ shown: Int, _ all: [Shown]) -> Void = { _, _ in }
   public var onWindow: (CGRect) -> Void = { _ in }
@@ -20,7 +19,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public var onSound: (Data) -> Void { get { heard.withLockUnchecked { $0 } } set { heard.withLockUnchecked { $0 = newValue } } }
   private let heard = OSAllocatedUnfairLock<(Data) -> Void>(uncheckedState: { _ in })
   public var onStats: (_ text: String, _ isLate: Bool) -> Void = { _, _ in }
-  /// A picture and the low two bits of the request it answers.
+  /// With the low two bits of the request it answers.
   public var onFrame: (CVPixelBuffer, Int) -> Void = { _, _ in }
 
   private let fleet: Fleet, mac: String
@@ -37,7 +36,6 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   private var roundTrip = 0.0, lastPong = 0.0, lastBytes = 0.0, lastBytesAt = 0.0
   private static let noConstraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 
-  /// `mac` is the id of a device in the group.
   public init(fleet: Fleet, mac: String) {
     (self.fleet, self.mac) = (fleet, mac)
     _ = webRTCSettings
@@ -76,8 +74,6 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     onStatus(status)
   }
 
-  // MARK: sending
-
   private func send(_ message: Message, on channel: String = "control") {
     guard let data = try? JSONEncoder().encode(message) else { return }
     _ = send(data, on: channel, isBinary: false)
@@ -110,13 +106,10 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     send(Message(t: "clip", s: text))
   }
 
-  /// Puts files in the other Mac's Downloads folder, one after the other.
   public func send(_ files: [URL], onProgress: @escaping (_ name: String, _ share: Double) -> Void, onDone: @escaping (String) -> Void) {
     guard let sender else { return onDone("Connect first, then send files.") }
     sender.send(files, onProgress: onProgress, onDone: onDone)
   }
-
-  // MARK: connecting
 
   private func drop() {
     timer?.invalidate(); timer = nil
@@ -129,7 +122,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     isOpen = false
   }
 
-  /// Meets the Worker again from the start. What it says then starts the next attempt.
+  /// What the Worker says after this starts the next attempt.
   private func retry() {
     guard !isClosed else { return }
     drop()
@@ -137,7 +130,6 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     fleet.reconnect()
   }
 
-  /// Runs whenever we learn something about the other devices.
   private func consider() {
     guard !isClosed else { return }
     guard fleet.isTrusted(mac) else { return end(.ended("That Mac is no longer one of your devices. Pair it again to use it.")) }
@@ -190,7 +182,6 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     }
   }
 
-  /// Runs later on the main thread, unless that connection is gone by then.
   private func after(_ seconds: Double = 0, while mine: String, _ body: @escaping (MacLink) -> Void) {
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
       if let self, !mine.isEmpty, id == mine { body(self) }
@@ -271,7 +262,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     }
   }
 
-  // MARK: WebRTC callbacks, on its own threads
+  // WebRTC calls all of these on its own threads.
 
   public func setSize(_ size: CGSize) {}
   public func renderFrame(_ frame: RTCVideoFrame?) {

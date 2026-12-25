@@ -15,7 +15,6 @@ p { margin: 0 0 14px; max-width: 34em }
 a { color: inherit; text-underline-offset: 3px }
 :focus-visible { outline: 3px solid var(--hull); outline-offset: 3px }
 
-/* The sky, with the boat between the far and the near waves. */
 .sky { position: relative; overflow: hidden; background: var(--sky); color: var(--text); --shore: 116px; padding-bottom: var(--shore) }
 .sky :focus-visible { outline-color: var(--text) }
 .wide { position: relative; width: min(100% - 40px, 1000px); margin-inline: auto }
@@ -36,7 +35,6 @@ nav a:first-child { margin-right: auto; font-size: 24px; font-weight: 600 }
 @keyframes drift { to { transform: translateX(var(--length)) } }
 @keyframes rock { from { transform: rotate(-2deg) } to { transform: rotate(3deg) translateY(-3px) } }
 
-/* The water, where the buttons are. */
 main.wide { display: grid; gap: 56px; padding-block: 28px 64px }
 .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center }
 button, .button { font: 600 18px/1.2 Jost, system-ui, sans-serif; min-height: 48px; padding: 14px 24px; border: 0; border-radius: 16px; background: var(--sail); color: var(--ink); text-decoration: none; cursor: pointer }

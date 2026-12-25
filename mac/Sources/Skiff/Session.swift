@@ -2,7 +2,6 @@ import SkiffCore
 import SwiftUI
 import WebKit
 
-/// Everything that lives from Connect to Disconnect.
 @MainActor @Observable final class Session {
   let mac: Fleet.Device
   private(set) var status = MacLink.Status.connecting
@@ -10,7 +9,6 @@ import WebKit
   private(set) var hasPicture = false
   private(set) var displays: [MacLink.Shown] = []
   private(set) var display = 0
-  /// The file on its way to the other Mac.
   private(set) var sending: (name: String, share: Double)?
   var note: String?
   var inTerminal = false { didSet { if inTerminal { attachTerminal() } else { link.closeTerminal() } } }
@@ -44,7 +42,6 @@ import WebKit
     link.start()
   }
 
-  /// Made on first use, because most sessions never open it.
   var terminal: TerminalPage {
     if let page { return page }
     let new = TerminalPage(link: link) { [weak self] in self?.attachTerminal() }
@@ -58,7 +55,6 @@ import WebKit
     link.close()
   }
 
-  /// Waits for the page to know its size, so programs draw correctly from the start.
   private func attachTerminal() {
     guard inTerminal, status == .connected, let size = terminal.size else { return }
     terminal.clear() // the Mac replays the recent output
@@ -99,7 +95,6 @@ import WebKit
   }
 }
 
-/// The same terminal page as on Android, which here also does the typing.
 @MainActor final class TerminalPage: NSObject, WKScriptMessageHandler {
   let view: WKWebView
   private(set) var size: (cols: Int, rows: Int)?
@@ -121,7 +116,6 @@ import WebKit
     view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
   }
 
-  /// Takes the keyboard as soon as it appears.
   private final class Page: WKWebView {
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); window?.makeFirstResponder(self) }
   }

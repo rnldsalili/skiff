@@ -3,9 +3,9 @@ import IOKit.pwr_mgt
 import WebRTC
 import os
 
-/// One connected device: a phone, a tablet or another Mac. Created on the main thread and closed there.
+/// Created on the main thread and closed there.
 final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate {
-  /// Why it ended. The other device learns the reasons that are ours, so that it knows not to come back by itself.
+  /// The other device learns the reasons that are ours, so that it knows not to come back by itself.
   enum End: String { case closed, lost, taken, ended, off, busy, update }
 
   let id: String, controller: Fleet.Device
@@ -101,7 +101,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     onEnd(why, wasConnected)
   }
 
-  /// Runs on the first message, which the other device sends once it is listening. So nothing works before this Mac shows who is connected.
+  /// Runs on the first message, so that nothing works before this Mac shows who is connected.
   private func opened() {
     guard !isClosed, !isConnected else { return }
     isConnected = true
@@ -126,7 +126,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     demo.start(display.id) { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
   }
 
-  /// Main thread. The capture has moved to this display, or its size or neighbours changed.
+  /// Main thread.
   private func show(_ display: Display, of all: [Display]) {
     shown.withLock { $0 = display }
     let cursor = display.local(CGEvent(source: nil)?.location ?? .zero)
@@ -186,7 +186,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       }
     case "terminal":
       let isOpen = m.on == true
-      feed.setPaused(isOpen) // nobody is looking at the video
+      feed.setPaused(isOpen)
       guard isOpen else { return terminal.detach() }
       terminal.attach(cols: cells(m.w, 80), rows: cells(m.h, 24)) { [weak shell = channels["terminal"]] data in
         for start in stride(from: 0, to: data.count, by: 16384) {
@@ -205,7 +205,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     }
   }
 
-  // MARK: WebRTC callbacks, on its own threads
+  // WebRTC calls all of these on its own threads.
 
   func dataChannel(_ channel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
     work.async { [weak self] in

@@ -9,7 +9,6 @@ private let opus: AVAudioFormat = {
   return AVAudioFormat(streamDescription: &description)!
 }()
 
-/// Turns sound into packets of 20 ms, each behind a counter.
 final class SoundEncoder {
   private let converter = AVAudioConverter(from: pcm, to: opus)!
   private var counter: UInt32 = 0, silent = 0
@@ -17,7 +16,6 @@ final class SoundEncoder {
   init() { converter.bitRate = 128_000 }
 
   func encode(_ buffer: AVAudioPCMBuffer) -> [Data] {
-    // A second of silence is worth one line of traffic, an hour of it is not.
     silent = Self.isSilent(buffer) ? silent + Int(buffer.frameLength) : 0
     guard silent < 48_000 else { return [] }
     var packets: [Data] = [], isTaken = false
@@ -40,7 +38,6 @@ final class SoundEncoder {
   }
 }
 
-/// Everything this Mac plays, except what Skiff itself plays.
 final class Sound: NSObject, SCStreamOutput, SCStreamDelegate {
   private let onPacket: (Data) -> Void, onFailure: () -> Void
   private let isTone: Bool
@@ -100,7 +97,6 @@ final class Sound: NSObject, SCStreamOutput, SCStreamDelegate {
     Task { @MainActor in if self.stream === stream { self.stream = nil; self.start() } }
   }
 
-  /// 440 Hz, for the demo host.
   private func hum() {
     var at = 0
     let timer = DispatchSource.makeTimerSource(queue: queue)
@@ -122,11 +118,9 @@ final class Sound: NSObject, SCStreamOutput, SCStreamDelegate {
   }
 }
 
-/// Packets may arrive late, twice or never. Late ones are useless: their moment has passed.
 struct SoundOrder {
   private var last: UInt32?
 
-  /// The packet without its counter, and how many before it are missing. Nil if it is too late or not a packet.
   mutating func take(_ packet: Data) -> (sound: Data, missing: Int)? {
     guard packet.count > 4 else { return nil }
     let counter = packet.prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
@@ -157,7 +151,6 @@ final class SoundDecoder {
   }
 }
 
-/// Plays the other Mac's sound a moment late, so that small gaps between packets are not heard.
 public final class SoundPlayer {
   private static let early = 3, most = 10 // packets of 20 ms waiting: before we start, and before we skip some to catch up
   private let queue = DispatchQueue(label: "app.skiff.player", qos: .userInteractive)

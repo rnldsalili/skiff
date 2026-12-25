@@ -1,7 +1,6 @@
 import CryptoKit
 import Foundation
 
-/// A sentence for the user.
 public struct Problem: LocalizedError {
   public let errorDescription: String?
   public init(_ text: String) { errorDescription = text }
@@ -16,7 +15,7 @@ extension Error {
   }
 }
 
-/// Proves who this device is. On Macs with a Secure Enclave the private key never leaves it, so a copied file is useless elsewhere.
+/// On Macs with a Secure Enclave the private key never leaves it, so a copied file is useless elsewhere.
 struct DeviceKey: Codable {
   let key: String
   private let secret: Data, isInEnclave: Bool
@@ -43,7 +42,7 @@ struct DeviceKey: Codable {
     return signature.derRepresentation.base64EncodedString()
   }
 
-  /// Nobody can put another key under an existing id. Returns nil if this is no public key.
+  /// Nobody can put another key under an existing id.
   static func id(of key: String) -> String? {
     guard let data = Data(base64Encoded: key), data.count == 65, (try? P256.Signing.PublicKey(x963Representation: data)) != nil else { return nil }
     return String(hex(SHA256.hash(data: data)).prefix(32))
@@ -56,7 +55,6 @@ struct DeviceKey: Codable {
   }
 }
 
-/// The form of every id: a device's, a group's or an invite's secret.
 func isId(_ text: String) -> Bool { text.count == 32 && text.allSatisfy { "0123456789abcdef".contains($0) } }
 func hex(_ bytes: some Sequence<UInt8>) -> String { bytes.map { String(format: "%02x", $0) }.joined() }
 func randomBytes(_ count: Int) -> Data { SymmetricKey(size: .init(bitCount: count * 8)).withUnsafeBytes { Data($0) } }
@@ -64,7 +62,6 @@ func base64url(_ data: Data) -> String {
   data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
 }
 
-/// What a device shows so that another can join its group. Works once, for ten minutes.
 public struct PairingCode: Equatable {
   let url: String, group: String, inviter: String, secret: String
 
@@ -92,12 +89,12 @@ public struct PairingCode: Equatable {
   }
 }
 
-/// Which devices of the group this one lets in. Kept here, because the Worker must not be able to add one.
+/// Kept here, because the Worker must not be able to add a device.
 struct Trust: Codable, Equatable {
-  /// Public keys by id. Empty until a listed device turns out to have the id we were told to trust.
+  /// Public keys by id. Empty while no listed device has the id we were told to trust.
   private(set) var trusted: [String: String] = [:]
   private(set) var dropped: Set<String> = []
-  /// After signing in, only the Worker says who let this device in. Nobody is trusted until the user has compared the codes.
+  /// After signing in, only the Worker says who let this device in, so nobody is trusted before the user has compared the codes.
   private(set) var isUnconfirmed = false
 
   init(inviter: String? = nil, isUnconfirmed: Bool = false) {
@@ -127,7 +124,6 @@ struct Trust: Codable, Equatable {
   }
 }
 
-/// One device's signed word that another belongs to the group.
 struct Vouch: Codable, Equatable {
   let id: String
   var by = ""

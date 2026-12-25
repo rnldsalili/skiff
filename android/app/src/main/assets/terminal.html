@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <link rel="stylesheet" href="xterm.css">
 <style>
-  @font-face { font-family: Symbols; src: url(symbols.woff2) } /* the icons that many shell prompts use */
+  @font-face { font-family: Symbols; src: url(symbols.woff2) }
   html, body, #screen { height: 100%; margin: 0; background: #081722; overflow: hidden }
 </style>
 <div id="screen"></div>
@@ -23,7 +23,7 @@
   term.onData((text) => skiff.write(text)); // answers to programs that ask the terminal a question
   term.onResize(({ cols, rows }) => skiff.resize(cols, rows));
   addEventListener("resize", () => fit.fit());
-  // The app calls this with base64, because raw bytes may split a character in two.
+  // base64, because raw bytes may split a character in two
   function put(data) { term.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))); }
   fit.fit();
   skiff.ready(term.cols, term.rows);

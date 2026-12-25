@@ -1,12 +1,11 @@
 import CryptoKit
 import Foundation
 
-/// A newer Skiff that the server offers. The key built into this app decides whether it is genuine, not the server.
+/// The key built into this app decides whether an update is genuine, not the server.
 public struct Release: Decodable, Equatable {
   public let build: Int, version: String
   let url: String, sha256: String, sig: String
 
-  /// Returns nil if this build is the newest.
   public static func newest(on server: String, after build: Int) async throws -> Release? {
     struct Feed: Decodable { let mac: Release? }
     guard let url = URL(string: Fleet.web(server) + "/releases.json") else { return nil }
@@ -18,7 +17,6 @@ public struct Release: Decodable, Equatable {
     }
   }
 
-  /// Fetches the update and puts it in the place of `app`, which goes on running until it is restarted.
   public func install(from server: String, key: String, over app: URL) async throws {
     // macOS runs an app that was opened where it was downloaded from a copy that can't change.
     var place = statfs()

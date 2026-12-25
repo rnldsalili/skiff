@@ -1,6 +1,5 @@
 import AppKit
 
-/// What macOS has to allow before another device can see and control this Mac.
 @MainActor enum Permissions {
   /// macOS tells a running app about this one only after it was opened again.
   static var hasScreen: Bool { CGPreflightScreenCaptureAccess() }

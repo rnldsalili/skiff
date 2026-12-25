@@ -13,12 +13,10 @@ export const same = (a, b) => {
 
 export const SIGNED_OUT = [401, "You were signed out. Sign in again."];
 
-/** Fits a name for showing, or returns "" when nothing readable is left. */
 export const cleanName = (name) => (typeof name === "string" ? [...name.replace(/\p{C}/gu, "").trim()].slice(0, 40).join("").trim() : "");
 
 const P256 = { name: "ECDSA", namedCurve: "P-256" };
 
-/** Checks what a device says about itself. Returns null when something is wrong with it. */
 export async function readDevice({ id, key, name, kind, token } = {}) {
   name = cleanName(name);
   if (!isHex(id, 32) || !isHex(token, 64) || !name || !["mac", "android"].includes(kind) || typeof key !== "string" || key.length !== 88) return null;
@@ -32,7 +30,6 @@ export async function readDevice({ id, key, name, kind, token } = {}) {
   return { id, key, name, kind, token };
 }
 
-/** Whether a device signed this text with the key it is known by. */
 export async function isSigned(text, signature, key) {
   try {
     const known = await crypto.subtle.importKey("raw", Uint8Array.fromBase64(key), P256, false, ["verify"]);
@@ -42,7 +39,7 @@ export async function isSigned(text, signature, key) {
   }
 }
 
-/** Web Crypto wants both numbers of a signature at 32 bytes each, everyone else sends them as DER. Throws on anything else. */
+/** Web Crypto wants two numbers of 32 bytes each, everyone else sends signatures as DER. */
 export function rawSignature(der) {
   const raw = new Uint8Array(64);
   let at = 2;

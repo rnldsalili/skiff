@@ -19,7 +19,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Drives the trackpad with one and two fingers and checks what the Mac would receive. */
 @RunWith(AndroidJUnit4::class)
 class GestureTest {
     private val phone = InstrumentationRegistry.getInstrumentation()
@@ -35,7 +34,7 @@ class GestureTest {
         phone.runOnMainSync {
             view = ScreenView(activity) { _, message ->
                 sent += message
-                if (message.getString("t") == "view") view.views.arrived(message.getInt("n") and 3) // the Mac's frame for it
+                if (message.getString("t") == "view") view.views.arrived(message.getInt("n") and 3)
             }
             activity.addContentView(view, FrameLayout.LayoutParams(1080, 2400))
         }
@@ -47,7 +46,6 @@ class GestureTest {
 
     @After fun close() = phone.runOnMainSync { activity.finish() }
 
-    /** Each step lists where every finger is. */
     private fun touch(vararg steps: List<Pair<Int, Int>>, holdMs: Long = 0, stepMs: Long = 10, pauseMs: Long = 0) {
         val start = SystemClock.uptimeMillis()
         var time = start
@@ -117,7 +115,6 @@ class GestureTest {
         assertTrue(types.toString(), types.none { it == "down" || it == "scroll" })
     }
 
-    /** One mouse or pen event, given to the view the way Android does. */
     private fun point(action: Int, x: Int, y: Int, buttons: Int = 0, tool: Int = MotionEvent.TOOL_TYPE_MOUSE, meta: Int = 0, wheel: Float = 0f, classification: Int = 0) = phone.runOnMainSync {
         val ids = arrayOf(MotionEvent.PointerProperties().apply { id = 0; toolType = tool })
         val spots = arrayOf(MotionEvent.PointerCoords().apply { this.x = x.toFloat(); this.y = y.toFloat(); setAxisValue(MotionEvent.AXIS_VSCROLL, wheel) })

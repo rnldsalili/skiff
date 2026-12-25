@@ -3,10 +3,7 @@ import { hash } from "./common.js";
 const DIRECT = [{ urls: ["stun:stun.cloudflare.com:3478"] }];
 const HOUR = 3_600_000;
 
-/**
- * Logins for the relay, reused while they last, which saves a round trip on most connects.
- * With a cap each login lasts an hour, because Cloudflare cuts the relay off when a login ends.
- */
+/** With a cap each login lasts an hour, because Cloudflare cuts the relay off when a login ends. */
 export async function iceServers(env, storage, group, mayRelay, now = Date.now()) {
   if (!env.TURN_KEY_ID || !env.TURN_KEY_TOKEN) return { ice: DIRECT, limited: false };
   const saved = storage.get("ice");

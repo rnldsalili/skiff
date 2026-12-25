@@ -1,4 +1,3 @@
-// Introduces the devices of an account to each other. Their messages are signed, so this only passes them on.
 import { bearer, hash, isHex, readDevice, same, SIGNED_OUT } from "./common.js";
 import { readNewPasskey, readSignIn } from "./passkeys.js";
 
@@ -40,7 +39,6 @@ async function answer(request, env) {
   const [version, area, id, what] = url.pathname.split("/").slice(1);
   const directory = env.DIRECTORY.getByName("directory"), groupOf = (name) => env.GROUP.getByName(name);
 
-  // Tells apps from before accounts to pair again.
   if (version === "mac" || version === "phone") return reply(401, { error: "Update Skiff on all your devices, then pair them again." });
   if (version !== "v2") return new Response("This page doesn’t exist.", { status: 404, headers: { ...HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
   const address = addressOf(request);
@@ -76,7 +74,6 @@ async function answer(request, env) {
     return join ? reply(200, { group: join.group }) : reply(404, { error: "Not signed in yet" });
   }
 
-  // From here on it is the account page that asks.
   const route = [method, area, ...(id === undefined ? [] : [id])].join(" ");
   const mine = async () => (await directory.find("session", bearer(request))) ?? check(SIGNED_OUT);
 

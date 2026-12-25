@@ -1,6 +1,4 @@
 #!/bin/zsh
-# Publishes Skiff on your Worker, so that other people can download it and make their own accounts. Run setup.sh first.
-#   ./publish.sh 1.1    build version 1.1 for Mac and Android and put both on your Worker's page
 set -euo pipefail
 cd "${0:A:h}"
 version="${1:-}"
@@ -37,7 +35,6 @@ files=worker/public/files
 rm -rf "$files" && mkdir -p "$files"
 ditto -c -k --keepParent mac/Skiff.app "$files/Skiff-$version.zip"
 cp android/app/build/outputs/apk/release/app-release.apk "$files/Skiff-$version.apk"
-# release <mac or android> <file name>
 release() {
   local file="$files/$2"
   (( $(stat -f %z "$file") <= 26214400 )) || { echo "$2 is over 25 MB, the most Cloudflare serves as one file." >&2; return 1; }

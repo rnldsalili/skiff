@@ -16,7 +16,7 @@ import org.webrtc.VideoFrame
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
-/** Decodes straight to our own surface in low-latency mode. WebRTC's decoder adds a copy and offers no such mode. */
+/** WebRTC's own decoder adds a copy and has no low-latency mode. */
 class Decoder(private val surface: Surface) : VideoDecoder {
     private var codec: MediaCodec? = null
     private var output: Thread? = null
@@ -32,7 +32,7 @@ class Decoder(private val surface: Surface) : VideoDecoder {
     }
 
     private fun start(width: Int, height: Int): VideoCodecStatus = try {
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, if (width > 0) width else 1080, if (height > 0) height else 2400).apply { // only a first guess: the video itself says
+        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, if (width > 0) width else 1080, if (height > 0) height else 2400).apply { // a first guess: the video itself says
             setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             setInteger(MediaFormat.KEY_PRIORITY, 0) // real time
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 2_000_000)
@@ -112,13 +112,12 @@ class Decoder(private val surface: Surface) : VideoDecoder {
 
     companion object {
         private val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in it.supportedTypes }
-        /** Some chips have a separate decoder that holds no frames back, but Android doesn't choose it by itself. Null if there is none, or once it failed. */
+        /** Some chips have a separate decoder that holds no frames back, which Android doesn't choose by itself. Null once it failed. */
         @Volatile internal var fast = all.find {
             val abilities = it.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
             it.isHardwareAccelerated && abilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) && !abilities.isFeatureRequired(MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback)
         }
 
-        /** How far a picture must shrink for this device to decode it at full speed. Cheap tablets often have more pixels than their decoder takes. */
         fun limit(width: Float, height: Float): Float {
             val video = (fast ?: all.firstOrNull())?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities ?: return 1f
             fun fits(w: Float, h: Float) =

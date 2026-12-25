@@ -1,4 +1,4 @@
-<!-- Source of Icon.icns. The boat is the one in Look.kt. -->
+<!-- Source of Icon.icns -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <clipPath id="tile"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
   <g clip-path="url(#tile)">

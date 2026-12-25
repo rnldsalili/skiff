@@ -5,27 +5,25 @@ import kotlin.math.min
 
 data class Area(val x: Float, val y: Float, val w: Float, val h: Float)
 
-/** Which part of the Mac screen the phone shows, and where the pointer is. Mac values are in points, phone values in pixels. */
+/** Mac values are in points, phone values in pixels. */
 class Camera {
     var macW = 0f; private set
     var macH = 0f; private set
     var width = 0f; private set
     private var height = 0f
-    private var covered = 0f // pixels hidden at the bottom by the keyboard and buttons
+    private var covered = 0f
     var scale = 1f; private set // phone pixels per Mac point
-    var x = 0f; private set // the Mac point in the top left corner of the phone
+    var x = 0f; private set // the Mac point in the top left corner
     var y = 0f; private set
     var pointerX = 0f; private set
     var pointerY = 0f; private set
 
     val isReady get() = macW > 0 && width > 0
     val seen get() = Area(x, y, width / scale, height / scale)
-    /** Shape of the part of the phone screen that is free. */
     val aspect get() = width / free
-    private var lastX = 0f // where a mouse was, in phone pixels
+    private var lastX = 0f
     private var lastY = 0f
     private val free get() = max(1f, height - covered)
-    /** Sideways, the keyboard leaves so little room that the whole Mac would be too small to read. Then the view follows the pointer instead. */
     val fit get() = min(width / macW, max(free, height * 0.75f) / macH)
 
     fun setMac(w: Float, h: Float, pointerX: Float, pointerY: Float) {
@@ -59,7 +57,6 @@ class Camera {
         pointerY = pointerY.coerceIn(area.y, min(area.y + area.h, macH) - 1)
     }
 
-    /** Zooms so that the Mac point under the fingers stays under them, and follows them as they move. */
     fun pinch(factor: Float, focusX: Float, focusY: Float, dx: Float, dy: Float) {
         if (!isReady) return
         val macX = x + (focusX - dx) / scale
@@ -76,7 +73,6 @@ class Camera {
         follow()
     }
 
-    /** Follows a mouse or pen. Near an edge the view slides along, and reaches the Mac's edge when the mouse reaches the screen's. */
     fun point(atX: Float, atY: Float) {
         if (!isReady) return
         val spotX = atX.coerceIn(0f, width)
@@ -96,7 +92,6 @@ class Camera {
         return now
     }
 
-    /** Slides the view along when the pointer nears its edge. */
     private fun follow() {
         val edge = min(width, free) * 0.12f / scale
         x = x.coerceIn(min(pointerX + edge - width / scale, pointerX - edge), max(pointerX + edge - width / scale, pointerX - edge))
@@ -113,10 +108,7 @@ class Camera {
     private companion object { const val MAX = 6f }
 }
 
-/**
- * Remembers which part of the Mac each video frame shows. A frame carries only two bits of its request number,
- * so at most three requests may be unanswered at a time.
- */
+/** A video frame carries only two bits of its request number, so at most three requests may be unanswered. */
 class Views {
     private val areas = arrayOfNulls<Area>(4)
     private var asked = 0

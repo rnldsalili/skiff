@@ -1,4 +1,3 @@
-// One account: its devices, who vouched for whom, and the sockets that carry their signed messages to each other.
 import { DurableObject } from "cloudflare:workers";
 import { cleanName, hash, bearer, isHex, isSigned, random } from "./common.js";
 import { iceServers } from "./relay.js";
@@ -24,7 +23,7 @@ export class Group extends DurableObject {
   get group() { return this.ctx.storage.kv.get("group"); }
   sockets(id) { return this.ctx.getWebSockets(id).filter((ws) => ws.readyState === WebSocket.OPEN); }
 
-  // MARK: called by the Worker. Those that can refuse return [status, reason].
+  // The Worker calls these. Those that can refuse return [status, reason].
 
   create(group, device) {
     if (this.exists) return [409, "This account already exists."];
@@ -85,8 +84,6 @@ export class Group extends DurableObject {
     await this.ctx.storage.deleteAll();
   }
 
-  // MARK: sockets
-
   async fetch(request) {
     if (request.headers.get("Upgrade") !== "websocket") return new Response("Expected a WebSocket", { status: 426 });
     const { searchParams } = new URL(request.url), v = Number(searchParams.get("v"));
@@ -140,8 +137,6 @@ export class Group extends DurableObject {
 
   webSocketError(ws) { this.webSocketClose(ws); }
 
-  // MARK: inside
-
   /** Every message costs the owner of the server a little. */
   isFlooding(ws) {
     const now = Date.now(), last = this.counts.get(ws);
@@ -183,7 +178,6 @@ export class Group extends DurableObject {
     for (const peer of this.exists && this.member(me.id) ? this.sockets(to) : []) this.tell(peer, { k: "from", from: me.id, body, sig, ice: relay?.ice });
   }
 
-  /** Calls that come at once share one login. */
   relay() {
     this.login ??= iceServers(this.env, this.ctx.storage.kv, this.group, (day) => this.directory().mayRelay(day)).finally(() => { this.login = null; });
     return this.login;
@@ -203,7 +197,6 @@ export class Group extends DurableObject {
     });
   }
 
-  /** Gives everyone the new state, and sends those away who no longer belong here. */
   changed(leaving) {
     if (!this.exists) return;
     this.expire();

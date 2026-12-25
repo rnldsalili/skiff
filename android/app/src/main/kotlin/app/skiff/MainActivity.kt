@@ -67,12 +67,12 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private var session by mutableStateOf<Session?>(null)
     private var note by mutableStateOf<String?>(null)
     private var isPairing by mutableStateOf(false)
-    private var typed by mutableStateOf<String?>(null) // the code in the text field, which stays there when pairing fails
+    private var typed by mutableStateOf<String?>(null)
     private var isSigningIn by mutableStateOf(false)
     private var shared by mutableStateOf<Shared?>(null)
-    private var approved by mutableStateOf<String?>(null) // the name of the device just let in, which must now check this one's code
-    private var resume: String? = null // the Mac to go back to when the app comes to the front again
-    private var paired: String? = null // the Mac whose code was just scanned, which this then connects to
+    private var approved by mutableStateOf<String?>(null)
+    private var resume: String? = null
+    private var paired: String? = null
     private val isPublished = BuildConfig.SERVER.isNotEmpty()
     private val files = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) deliver(Shared(it, null, isAgreed = true)) }
 
@@ -87,7 +87,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         setContent { SkiffTheme { Screen() } }
     }
 
-    /** No other app may cover a button with something harmless, and the list of recent apps doesn't show the Mac's screen. */
+    /** Another app could cover a button with something harmless, and the list of recent apps would show the Mac's screen. */
     private fun keepOthersOut() {
         if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
@@ -112,12 +112,12 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
 
     override fun onConfigurationChanged(new: Configuration) {
         super.onConfigurationChanged(new)
-        matchBars() // day or night may have changed
+        matchBars()
     }
 
     private val isInFront get() = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
-    private fun matchBars() = enableEdgeToEdge(navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)) // it lies on the water
+    private fun matchBars() = enableEdgeToEdge(navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT))
 
     override fun onStart() {
         super.onStart()
@@ -136,8 +136,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         fleet?.close()
         main.removeCallbacksAndMessages(null)
     }
-
-    // MARK: session
 
     private fun connect(mac: String, take: Boolean, key: PrivateKey? = null) {
         val fleet = fleet ?: return
@@ -195,8 +193,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         session.send(new)
     }
 
-    // MARK: news from the Worker
-
     override fun onList() {
         val fleet = fleet ?: return
         if (session != null) return
@@ -226,8 +222,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         me.forget()
         vault.forget()
     }
-
-    // MARK: the private key
 
     private fun withKey(mayAsk: Boolean = true, then: (PrivateKey) -> Unit) {
         note = null
@@ -260,7 +254,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
             })
     }
 
-    /** Makes this device's key and keeps it. [then] gets its id, public key and a new token. */
     private fun newIdentity(then: (id: String, key: String, token: String) -> Unit) = unlock {
         try {
             val keys = Crypto.newKeys()
@@ -272,8 +265,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
             note = "Skiff couldn't save its settings. Restart this $here, then try again."
         }
     }
-
-    // MARK: joining
 
     private fun pair(text: String) {
         val code = Code.parse(text) ?: run {
@@ -316,7 +307,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         browse("${me.web}/account#join=${Base64.getUrlEncoder().withoutPadding().encodeToString(card.toByteArray())}")
     }
 
-    /** Asks whether the web page has let this device ask to join yet. */
     private fun lookForSignIn() {
         isSigningIn = me.signInAt > 0
         if (!isSigningIn) return
@@ -343,8 +333,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         runCatching { startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }.onFailure { note = "This $here has no web browser to open the page. Install one, then try again." }
     }
 
-    // MARK: what the list of devices asks for
-
     override fun connect(device: Device) = connect(device.id, take = true)
     override fun approve(device: Device) = withKey {
         val isNew = fleet?.find(device.id) == null
@@ -366,8 +354,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     }
 
     private fun share(code: String) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, code), null))
-
-    // MARK: pages
 
     @Composable
     private fun Screen() {

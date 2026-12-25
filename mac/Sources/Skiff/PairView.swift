@@ -2,7 +2,6 @@ import CoreImage.CIFilterBuiltins
 import SkiffCore
 import SwiftUI
 
-/// The pairing code above the same sea that the other apps show. The code works while this is on screen, and once.
 struct PairView: View {
   static let size = CGSize(width: 400, height: 600)
   let fleet: Fleet
@@ -57,7 +56,6 @@ struct PairView: View {
   }
 }
 
-/// Devices that signed in and wait for a yes. After that their user checks that it came from this Mac.
 struct RequestsView: View {
   static let size = CGSize(width: 440, height: 260)
   let fleet: Fleet

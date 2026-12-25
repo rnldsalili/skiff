@@ -22,7 +22,6 @@ import java.io.IOException
 import java.security.PrivateKey
 import java.util.concurrent.TimeUnit
 
-/** Which messages this app speaks. The Worker and other devices use it to refuse or adapt. */
 const val VERSION = 2
 const val UNREACHABLE = "Skiff can't reach its service. Check your internet connection, then try again."
 
@@ -33,7 +32,7 @@ object Http {
     val client: OkHttpClient by lazy { OkHttpClient.Builder().pingInterval(20, TimeUnit.SECONDS).build() }
     private val main = Handler(Looper.getMainLooper())
 
-    /** Answers on the main thread with the HTTP status, or 0 when nobody answered. Every failure has an "error" to show. */
+    /** Answers on the main thread. Status 0 means that nobody answered. */
     fun call(method: String, url: String, token: String? = null, body: JSONObject? = null, then: (status: Int, answer: JSONObject) -> Unit) {
         val request = Request.Builder().url(url).method(method, body?.toString()?.toRequestBody("application/json".toMediaType()))
         token?.let { request.header("Authorization", "Bearer $it") }
@@ -48,13 +47,12 @@ object Http {
     }
 }
 
-/** The line to the Worker while the app is in front: who is in the group, who wants to join, and signals for the open session. Main thread only. */
+/** Main thread only. */
 class Fleet(private val me: Membership, private val listener: Listener) {
     interface Listener {
         fun onList()
         fun onAdded(name: String)
         fun onAccountPage(code: String)
-        /** This device can't stay in the group. */
         fun onOut(why: Out)
     }
 
@@ -69,7 +67,7 @@ class Fleet(private val me: Membership, private val listener: Listener) {
     var devices by mutableStateOf(listOf(Device(me.id, me.key, me.name, "android"))); private set
     var asking by mutableStateOf(emptyList<Asking>()); private set
     var trusted by mutableStateOf(me.trust.trusted.keys); private set
-    /** Who let this device in, while the user still has to compare codes. Empty until the Worker says who, null if there is nothing to compare. */
+    /** Empty while the Worker hasn't said who let this device in, null if there is nothing to compare. */
     var unchecked by mutableStateOf(me.trust.run { approver.takeIf { isUnchecked } }); private set
     var invite by mutableStateOf<Invite?>(null); private set
     var link: Link? = null
@@ -82,7 +80,6 @@ class Fleet(private val me: Membership, private val listener: Listener) {
     private var socket: WebSocket? = null
     private var lastState: JSONObject? = null
 
-    /** Also starts over a line that may be dead without knowing it, for example after a change of network. */
     fun open() {
         close()
         val request = Request.Builder().url("${me.url}/v2/groups/${me.group}/socket?v=$VERSION&host=0").header("Authorization", "Bearer ${me.token}").build()
@@ -158,7 +155,6 @@ class Fleet(private val me: Membership, private val listener: Listener) {
         unchecked = trust.approver.takeIf { trust.isUnchecked }
     }
 
-    /** The user saw the right code on the device that let this one in. */
     fun confirm() {
         keep(me.trust.apply { confirm() })
         if (isOnline) lastState?.let(::listed)

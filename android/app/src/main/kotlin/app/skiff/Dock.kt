@@ -190,7 +190,6 @@ private fun Dock(session: Session, onMore: () -> Unit, onClose: () -> Unit) {
     val isTyping = WindowInsets.isImeVisible
     val window = LocalConfiguration.current
     val isShort = isShort()
-    // On a tablet or desktop everything fits in one row, which leaves the Mac more height.
     if (window.screenWidthDp >= 840 && !isShort) return Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
     ) {
@@ -204,7 +203,6 @@ private fun Dock(session: Session, onMore: () -> Unit, onClose: () -> Unit) {
     if (isTyping || session.inTerminal) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Keys(Modifier.weight(1f)) { TypingKeys(session) }
-            // While typing, this replaces the buttons below, so more of the Mac stays in sight.
             if (isTyping) Action(R.drawable.keyboard_hide, "Hide keyboard", true, Modifier.width(56.dp), showsLabel = false) { session.typing.close() }
         }
     }
@@ -241,7 +239,7 @@ private fun Keys(modifier: Modifier, content: @Composable RowScope.() -> Unit) =
 private fun Shortcuts(session: Session) {
     for (shortcut in Shortcut.entries) Key(shortcut.label, shortcut.spoken, isBroad = true) { session.run(shortcut) }
     Key("sound", "The Mac's sound", session.hasSound, isBroad = true, onClick = session::toggleSound)
-    // Set apart, and it asks first: from here only the Mac's password gets back in.
+    // From here, only the Mac's password gets back in.
     var isAsking by remember { mutableStateOf(false) }
     LaunchedEffect(isAsking) { delay(3000); isAsking = false }
     Spacer(Modifier.width(18.dp))
@@ -270,16 +268,13 @@ private fun Action(icon: Int, label: String, isWide: Boolean, modifier: Modifier
     else Column(button.padding(vertical = 8.dp), Arrangement.spacedBy(3.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) { content() }
 }
 
-// Very large text settings would otherwise cut the words off.
 private val LABEL_SIZE = TextAutoSize.StepBased(6.sp, 13.sp, 0.5.sp)
 private val ARROW_SIZE = TextAutoSize.StepBased(6.sp, 18.sp, 0.5.sp)
 
-/** [isHeld] is null for keys that can't be held down. */
 @Composable
 private fun Key(label: String, spoken: String, isHeld: Boolean? = null, isMarked: Boolean = isHeld == true, isBroad: Boolean = false, onClick: () -> Unit) =
     Keycap(label, spoken, isMarked, isBroad, if (isHeld == null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier.toggleable(isHeld, role = Role.Switch) { onClick() })
 
-/** Presses again and again while a finger stays on it. */
 @Composable
 private fun RepeatingKey(label: String, spoken: String, session: Session, name: String) {
     val scope = rememberCoroutineScope()
@@ -290,7 +285,7 @@ private fun RepeatingKey(label: String, spoken: String, session: Session, name: 
             var hasRepeated = false
             isDown = true
             val repeating = scope.launch { delay(400); hasRepeated = true; while (true) { session.key(name, held); delay(60) } }
-            val isTap = tryAwaitRelease() // false when the finger slides the row instead
+            val isTap = tryAwaitRelease()
             repeating.cancel()
             isDown = false
             if (isTap && !hasRepeated) session.key(name)
@@ -319,7 +314,6 @@ private fun Stats(session: Session, modifier: Modifier = Modifier) {
     }
 }
 
-/** What doesn't fit the dock. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onHints: () -> Unit, onDone: () -> Unit) {

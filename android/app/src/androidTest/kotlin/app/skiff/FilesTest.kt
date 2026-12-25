@@ -30,7 +30,6 @@ import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/** An app that lists every size as 0, and its columns in an order of its own. */
 class OddFiles : ContentProvider() {
     override fun onCreate() = true
     override fun query(uri: Uri, columns: Array<out String>?, filter: String?, values: Array<out String>?, order: String?) =
@@ -57,10 +56,8 @@ class FilesTest {
     @Test fun aStreamIsCounted() = assertEquals("Report.pdf" to 40_000L, describe("stream"))
 }
 
-/** Uses this device's own codecs. */
 @RunWith(AndroidJUnit4::class)
 class MediaTest {
-    /** A few black pictures as H.264. */
     private fun video(): List<ByteArray> {
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         codec.configure(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, 320, 240).apply {
@@ -83,7 +80,7 @@ class MediaTest {
 
     @Test fun theUsualDecoderStepsInAndLetsGoAtOnce() {
         System.loadLibrary("jingle_peerconnection_so")
-        Decoder.fast = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.first { !it.isEncoder && MediaFormat.MIMETYPE_AUDIO_AAC in it.supportedTypes } // it can't decode video
+        Decoder.fast = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.first { !it.isEncoder && MediaFormat.MIMETYPE_AUDIO_AAC in it.supportedTypes }
         val decoder = Decoder(Surface(SurfaceTexture(false)))
         val arrived = CountDownLatch(1)
         assertEquals(VideoCodecStatus.OK, decoder.initDecode(VideoDecoder.Settings(1, 320, 240)) { _, _, _ -> arrived.countDown() })

@@ -1,12 +1,11 @@
 import Foundation
 
-/// Which part of the other Mac's screen a window shows, and where the pointer is.
 public struct Camera {
-  public private(set) var mac = CGSize.zero, room = CGSize.zero // the other Mac's screen and our window, in points
+  public private(set) var mac = CGSize.zero, room = CGSize.zero // in points
   public private(set) var scale = 1.0 // window points per Mac point
-  public private(set) var origin = CGPoint.zero // the Mac point in the top left corner of the window
+  public private(set) var origin = CGPoint.zero // the Mac point in the top left corner
   public private(set) var pointer = CGPoint.zero
-  private var last = CGPoint.zero // where our own pointer was in the window
+  private var last = CGPoint.zero
 
   public init() {}
 
@@ -35,7 +34,6 @@ public struct Camera {
     settle()
   }
 
-  /// Zooms so that the Mac point under the pointer stays under it.
   public mutating func pinch(_ factor: Double, at focus: CGPoint) {
     guard isReady else { return }
     let spot = CGPoint(x: origin.x + focus.x / scale, y: origin.y + focus.y / scale)
@@ -44,7 +42,6 @@ public struct Camera {
     settle()
   }
 
-  /// Follows our own pointer. Near an edge the view slides along, and reaches the Mac's edge when the pointer reaches the window's.
   public mutating func point(_ spot: CGPoint) {
     guard isReady else { return }
     let spot = CGPoint(x: min(max(spot.x, 0), room.width), y: min(max(spot.y, 0), room.height))
@@ -71,8 +68,7 @@ public struct Camera {
   private static let most = 6.0
 }
 
-/// Remembers which part of the Mac each video frame shows. A frame carries only two bits of its request number,
-/// so at most three requests may be unanswered at a time.
+/// A video frame carries only two bits of its request number, so at most three requests may be unanswered.
 public struct Views {
   private var areas = [CGRect?](repeating: nil, count: 4), asked = 0, shown = 0
 

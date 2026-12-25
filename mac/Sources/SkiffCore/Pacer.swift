@@ -1,8 +1,6 @@
 import Foundation
 
-/// Decides how rough each frame must be so that nothing ever waits in line.
-/// A big change goes out rough at once, and the following still frames sharpen it.
-/// Shared by the feed, which asks when it may send, and the encoder, which asks for a quality and reports sizes.
+/// A big change goes out rough at once, and the still frames after it sharpen it.
 public final class Pacer {
   static let sharpest = 26, sharpestMoving = 30, readable = 36, roughest = 51 // H.264 quantizer steps: lower is sharper
   // Milliseconds of the link one frame may fill.
@@ -13,10 +11,10 @@ public final class Pacer {
   private let lock = NSLock()
   private var rate = 125.0 // bytes per ms
   private var backlog = 0.0, backlogAt = 0.0
-  private var pixels = 0.0 // of the last frame
+  private var pixels = 0.0
   private var changed = 0.0, lastMove = -Double.infinity
   private var shown = roughest // quality of the picture now on the other device
-  private var contentCost = newContent, detailCost = sharpening // learned as frames are encoded
+  private var contentCost = newContent, detailCost = sharpening
   private var asked: (quality: Int, from: Int, changed: Double, pixels: Double)?
 
   public init() {}
@@ -28,7 +26,7 @@ public final class Pacer {
 
   var isSharp: Bool { lock.withLock { changed == 0 && shown <= Self.sharpest } }
 
-  /// Whether the still picture can be read already, and one step sharper would hold up the answer to the next key on this link.
+  /// The picture can be read already, and one step sharper would hold up the answer to the next key.
   var isPolishing: Bool {
     lock.withLock {
       changed == 0 && shown > Self.sharpest && shown <= Self.readable

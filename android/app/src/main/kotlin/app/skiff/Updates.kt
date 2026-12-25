@@ -22,7 +22,6 @@ import java.io.File
 import java.io.IOException
 import kotlin.concurrent.thread
 
-/** A newer Skiff on the server that this build came from. */
 class Release(val build: Long, val version: String, val url: String, val sha256: String, private val sig: String) {
     constructor(json: JSONObject) : this(json.getLong("build"), json.getString("version"), json.getString("url"), json.getString("sha256"), json.getString("sig"))
 
@@ -30,7 +29,6 @@ class Release(val build: Long, val version: String, val url: String, val sha256:
     fun isSigned(key: String) = Crypto.isSigned(key, "skiff2|release|android|$build|$sha256", sig)
 }
 
-/** Looks for a newer Skiff once a day, or when asked. Nothing installs without a tap here and Android's own question. */
 class Updates(private val context: Context, private val onNote: (String) -> Unit) {
     var ready by mutableStateOf<Release?>(null); private set
     var percent by mutableStateOf<Int?>(null); private set
@@ -39,7 +37,6 @@ class Updates(private val context: Context, private val onNote: (String) -> Unit
     private val main = Handler(Looper.getMainLooper())
     private val server = Membership.web(BuildConfig.SERVER)
 
-    /** [isAsked] also tells the user when there is none. */
     fun check(isAsked: Boolean = false, isUrgent: Boolean = isAsked) {
         if (BuildConfig.RELEASE_KEY.isEmpty() || server.isEmpty()) return
         show(saved.getString("found", null))

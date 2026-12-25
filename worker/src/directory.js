@@ -1,4 +1,3 @@
-// What belongs to no single account, or leads to one: passkeys, one-time codes and today's sign-ups.
 import { DurableObject } from "cloudflare:workers";
 import { hash, random, SIGNED_OUT } from "./common.js";
 
@@ -17,7 +16,6 @@ export class Directory extends DurableObject {
 
   sql(query, ...values) { return this.ctx.storage.sql.exec(query, ...values).toArray(); }
 
-  /** Counts a new account. Returns false once there were too many today. */
   mayCreate(address) {
     const day = Math.floor(Date.now() / 86_400_000);
     this.sql("DELETE FROM signups WHERE day != ?", day);
@@ -27,14 +25,11 @@ export class Directory extends DurableObject {
     return true;
   }
 
-  /** Counts a relay login for the whole server. Returns false once there were too many today. */
   mayRelay(day) {
     this.sql("DELETE FROM relays WHERE day != ?", day);
     const [{ count }] = this.sql("INSERT INTO relays VALUES (?, 1) ON CONFLICT (day) DO UPDATE SET count = count + 1 RETURNING count", day);
     return count <= Number(this.env.RELAY_HOURS_IN_TOTAL || 50);
   }
-
-  // MARK: codes that work for a while
 
   async issue(kind, minutes, { group = "", by = "", passkey = "" } = {}, code = random()) {
     const hashed = await hash(code);
@@ -47,17 +42,14 @@ export class Directory extends DurableObject {
     return this.sql('SELECT "group", by, passkey FROM codes WHERE kind = ? AND code = ? AND until > ?', kind, await hash(code), Date.now())[0];
   }
 
-  /** Like find, but the code stops working. */
   async take(kind, code) {
     return this.sql('DELETE FROM codes WHERE kind = ? AND code = ? AND until > ? RETURNING "group", by', kind, await hash(code), Date.now())[0];
   }
 
-  // MARK: passkeys
-
   passkey(id) { return this.sql("SELECT * FROM passkeys WHERE id = ?", id)[0]; }
   passkeys(group) { return this.sql('SELECT id, at, by FROM passkeys WHERE "group" = ? ORDER BY at', group); }
 
-  /** Checks the session here, because the device can be removed while its browser is still answering. Returns [status, reason] if it refuses. */
+  /** Checks the session here, because the device can be removed while its browser is still answering. */
   async addPasskey(code, { id, key, alg, counter }) {
     const session = await this.find("session", code);
     if (!session) return SIGNED_OUT;
@@ -71,13 +63,12 @@ export class Directory extends DurableObject {
     return this.sql("UPDATE passkeys SET counter = ?1 WHERE id = ?2 AND (counter < ?1 OR (counter = 0 AND ?1 = 0)) RETURNING id", counter, id).length > 0;
   }
 
-  /** Also ends the sessions that it opened. */
   removePasskey(group, id) {
     this.sql('DELETE FROM passkeys WHERE "group" = ? AND id = ?', group, id);
     this.sql('DELETE FROM codes WHERE "group" = ? AND passkey = ?', group, id);
   }
 
-  /** Forgets a whole account, or everything that goes back to one of its devices. Returns how many passkeys are left. */
+  /** Without `by`, this forgets the whole account. */
   forget(group, by) {
     for (const table of ["passkeys", "codes"]) this.sql(`DELETE FROM ${table} WHERE "group" = ?1 AND (?2 IS NULL OR by = ?2)`, group, by ?? null);
     return this.passkeys(group).length;

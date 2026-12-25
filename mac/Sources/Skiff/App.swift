@@ -61,9 +61,6 @@ import UserNotifications
     item.button?.toolTip = text
   }
 
-  // MARK: menu bar
-
-  /// Built each time it opens, so permissions are always current.
   func menuNeedsUpdate(_ menu: NSMenu) {
     menu.removeAllItems()
     menu.addItem(withTitle: item.button?.toolTip ?? "", action: nil, keyEquivalent: "")
@@ -118,8 +115,6 @@ import UserNotifications
     return bar
   }
 
-  // MARK: being controlled
-
   @objc private func disconnect() { host.disconnect() }
 
   @objc private func toggleControl() {
@@ -142,7 +137,6 @@ import UserNotifications
     UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) { _, _ in }
   }
 
-  /// Makes this Mac the first of a new group, if it is in none. Where it can't, only another device's code helps, which the window asks for.
   private func makeGroup() async -> Bool {
     if fleet.isMember { return true }
     guard let server = Fleet.Server.find(), await server.takesAccounts() else {
@@ -181,8 +175,6 @@ import UserNotifications
     catch { alert("Couldn’t change this setting", error.plain("You can also change it under System Settings > General > Login Items & Extensions.")) }
   }
 
-  // MARK: updates
-
   @objc private func update() {
     guard let updater else { return }
     Task {
@@ -197,8 +189,6 @@ import UserNotifications
       do { try await updater.install() } catch { alert("Skiff wasn’t updated", error.plain("Try again later.")) }
     }
   }
-
-  // MARK: windows
 
   private func window<Content: View>(_ title: String, _ size: NSSize, _ style: NSWindow.StyleMask, _ content: Content, bridging: NSHostingSceneBridgingOptions = []) -> NSWindow {
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: style.union([.titled, .closable, .fullSizeContentView]), backing: .buffered, defer: false)
@@ -255,7 +245,6 @@ import UserNotifications
     requestWindow?.makeKeyAndOrderFront(nil)
   }
 
-  /// Opens the window as soon as a device asks, and closes it once all are answered.
   private func watchRequests() {
     let count = withObservationTracking { fleet.requests.count + (fleet.approved == nil ? 0 : 1) } onChange: { DispatchQueue.main.async { [weak self] in self?.watchRequests() } }
     if count == 0 { requestWindow?.close() } else if requestWindow == nil { showRequests() }

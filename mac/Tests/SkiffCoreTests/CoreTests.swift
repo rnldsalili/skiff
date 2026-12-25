@@ -44,7 +44,6 @@ final class CoreTests: XCTestCase {
     func list(_ devices: DeviceKey...) -> [String: String] { Dictionary(uniqueKeysWithValues: devices.map { ($0.id, $0.key) }) }
     var trust = Trust(inviter: a.id)
     XCTAssertNil(trust.key(of: a.id), "nobody has shown the inviter's key yet")
-    // a vouches for b, b for c, in the wrong order. Nobody we trust vouches for the stranger.
     let chain = [vouch(b, for: c.id), vouch(a, for: b.id), vouch(stranger, for: stranger.id), Vouch(id: stranger.id, by: a.id, sig: vouch(stranger, for: stranger.id).sig)]
     trust.update(listed: list(me, a, b, c, stranger), adds: chain, me: (me.id, me.key), group: group)
     XCTAssertEqual(Set(trust.trusted.keys), [a.id, b.id, c.id])
@@ -120,7 +119,6 @@ final class CoreTests: XCTestCase {
   }
   override func tearDownWithError() throws { try FileManager.default.removeItem(at: folder) }
 
-  /// Sends what is given and returns the last answer.
   private func receive(_ parts: [Any], drop: Bool = false) -> String {
     let receiver = FileReceiver(folder: folder), done = expectation(description: "answered")
     var answers: [String] = []
@@ -174,7 +172,7 @@ final class CoreTests: XCTestCase {
   func testSoundSurvivesTheTripAndLatePacketsDoNot() {
     let encoder = SoundEncoder(), decoder = SoundDecoder()
     var at = 0, order = SoundOrder(), packets: [Data] = []
-    // Pieces that don't line up with 20 ms, as macOS delivers them.
+    // macOS delivers pieces that don't line up with 20 ms
     for _ in 0..<40 { packets += encoder.encode(Sound.tone(from: &at, frames: 1024)) }
     XCTAssertTrue((41...43).contains(packets.count), "\(packets.count)")
     XCTAssertTrue(packets.allSatisfy { $0.count < 1200 }, "one packet must fit in one datagram")

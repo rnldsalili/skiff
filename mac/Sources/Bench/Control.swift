@@ -1,8 +1,7 @@
 import AppKit
 import SkiffCore
 
-/// `Bench control <code> <folder> <the demo host's folder> [hold]`: joins and controls a demo host on this computer, and checks everything a session can do.
-/// With a folder that already joined, the code can be `-`. `hold` stays connected afterwards and reports what happens.
+/// Usage: Bench control <code, or - if the folder already joined> <folder> <the demo host's folder> [hold]
 @MainActor func runControl(code: String, folder: URL, hostFolder: URL, hold: Bool) async -> Never {
   var failures = 0
   func check(_ name: String, within seconds: Double = 10, _ isDone: () -> Bool) async {

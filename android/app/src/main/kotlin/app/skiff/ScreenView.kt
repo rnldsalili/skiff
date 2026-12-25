@@ -34,7 +34,6 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** Shows the Mac. Fingers use it like a trackpad, a mouse or pen points straight at things. Pointer, pan and zoom are drawn here at once; the Mac catches up. */
 @SuppressLint("ViewConstructor")
 class ScreenView(context: Context, private val send: (channel: String, message: JSONObject) -> Unit) : FrameLayout(context) {
     private val texture = SurfaceTexture(false)
@@ -45,14 +44,14 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
     private val frames = HandlerThread("frames", Process.THREAD_PRIORITY_DISPLAY).apply { start() } // so that video doesn't wait for a busy main thread
     private val video = GLSurfaceView(context).apply {
         setEGLContextClientVersion(2)
-        setEGLConfigChooser(false) // without a depth buffer
+        setEGLConfigChooser(false)
         preserveEGLContextOnPause = true
         setRenderer(picture)
         renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
     }
     private val pointer = ImageView(context).apply { setImageResource(R.drawable.pointer); visibility = INVISIBLE }
     private var number = 0
-    private var macDensity = 2f // the Mac's pixels per point
+    private var macDensity = 2f // pixels per point
     private var wanted = false
     private val ask = Runnable { wanted = false; askForView() }
 
@@ -75,7 +74,7 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         views.startOver()
         pointer.visibility = VISIBLE
         changed(isNew = true)
-        removeCallbacks(ask); ask.run() // the first picture needn't wait for more changes
+        removeCallbacks(ask); ask.run()
     }
 
     fun setCovered(pixels: Int) { camera.setCovered(pixels.toFloat()); changed() }
@@ -90,7 +89,6 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         removeCallbacks(ask); wanted = true; postDelayed(ask, 200)
     }
 
-    /** Redraws from what we already have, then asks the Mac for the sharp version, at most 20 times a second. */
     private fun changed(isNew: Boolean = false) {
         if (!camera.isReady) return
         pointer.translationX = (camera.pointerX - camera.x) * camera.scale
@@ -114,8 +112,6 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         val message = JSONObject().put("t", "view").put("n", id).put("x", area.x).put("y", area.y).put("w", area.w).put("h", area.h)
         send("control", message.put("pw", (width * shrink).roundToInt() and 1.inv()).put("ph", (height * shrink).roundToInt() and 1.inv()))
     }
-
-    // MARK: touch
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private enum class Mode { Idle, Press, Move, Drag, TwoFingers, Scroll, Zoom }
@@ -157,7 +153,7 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         val span = if (count > 1) hypot(event.getX(0) - event.getX(1), event.getY(0) - event.getY(1)) else 0f
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                requestUnbufferedDispatch(event) // touch arrives as it happens instead of once per screen refresh
+                requestUnbufferedDispatch(event)
                 Choreographer.getInstance().removeFrameCallback(fling)
                 mode = if (isSwipe) Mode.Scroll else Mode.Press
                 downAt = event.eventTime
@@ -207,7 +203,6 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         val dy = y - lastY
         when (mode) {
             Mode.Move, Mode.Drag -> {
-                // Slow fingers aim, fast fingers travel.
                 val speed = hypot(dx, dy) / (time - lastTime).coerceAtLeast(1) / resources.displayMetrics.density
                 val gain = (0.6f + speed * 0.7f).coerceAtMost(2.2f)
                 camera.movePointer(dx * gain, dy * gain)
@@ -224,13 +219,10 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         lastX = x; lastY = y; lastSpan = span; lastTime = time
     }
 
-    // MARK: mouse, trackpad and pen
-
     private var pressed = 0
 
     private fun isPen(event: MotionEvent) = event.getToolType(0).let { it == MotionEvent.TOOL_TYPE_STYLUS || it == MotionEvent.TOOL_TYPE_ERASER }
 
-    /** Hovering, wheels and the other mouse buttons arrive here. */
     override fun onGenericMotionEvent(event: MotionEvent) = if (event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) pointed(event) else super.onGenericMotionEvent(event)
 
     private fun pointed(event: MotionEvent): Boolean {
@@ -240,7 +232,7 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
             else wheel(-event.getAxisValue(MotionEvent.AXIS_HSCROLL) * WHEEL_STEP, up * WHEEL_STEP)
             return true
         }
-        when (event.actionMasked) { // a mouse or pen, too, arrives as it moves
+        when (event.actionMasked) {
             MotionEvent.ACTION_HOVER_ENTER -> requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_POINTER)
             MotionEvent.ACTION_HOVER_EXIT -> requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_NONE)
             MotionEvent.ACTION_DOWN -> requestUnbufferedDispatch(event)
@@ -270,8 +262,6 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         return true
     }
 
-    // MARK: sending
-
     private fun at(type: String) = JSONObject().put("t", type).put("x", camera.pointerX).put("y", camera.pointerY).put("n", ++number)
     private var movedAt = 0L
     private val move = Runnable { movedAt = SystemClock.uptimeMillis(); send("pointer", at("move")) }
@@ -286,7 +276,6 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
     private fun scroll(dx: Float, dy: Float) = wheel(dx / camera.scale, dy / camera.scale)
     private fun wheel(x: Float, y: Float) = send("control", JSONObject().put("t", "scroll").put("x", x).put("y", y))
 
-    /** Draws the newest video frame wherever the camera now wants it, so zooming never waits for the network. */
     private inner class Picture : GLSurfaceView.Renderer {
         private val waiting = AtomicInteger()
         private val transform = FloatArray(16)
@@ -336,7 +325,6 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
             val seen = seen ?: return
             texture.getTransformMatrix(transform)
             GLES20.glUniformMatrix4fv(transformAt, 1, false, transform, 0)
-            // The picture's place on the phone, as fractions of the phone's screen.
             GLES20.glUniform4f(placeAt, (frame.x - seen.x) / seen.w, (frame.y - seen.y) / seen.h, frame.w / seen.w, frame.h / seen.h)
             GLES20.glViewport(0, 0, width, height)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)

@@ -1,13 +1,12 @@
 import CoreImage
 import WebRTC
 
-/// The part of the Mac screen the other device is looking at.
 public struct Viewport: Codable, Equatable {
-  /// Counts up by one per request. The low two bits travel with each video frame.
+  /// The low two bits travel with each video frame.
   public var id: Int
   /// Mac screen points, origin at the top left. May reach past the screen edges, which show black.
   public var x, y, w, h: Double
-  /// Size of the video to send, in pixels.
+  /// In pixels.
   public var pw, ph: Int
 
   public init(id: Int, x: Double, y: Double, w: Double, h: Double, pw: Int, ph: Int) {
@@ -20,7 +19,6 @@ public struct Viewport: Codable, Equatable {
   }
 }
 
-/// Crops the newest screen image to what the other device shows and hands it to WebRTC.
 public final class ScreenFeed {
   private let capturer: RTCVideoCapturer
   private let output: RTCVideoCapturerDelegate
@@ -37,7 +35,7 @@ public final class ScreenFeed {
     capturer = RTCVideoCapturer(delegate: output)
   }
 
-  /// `scale` is screen pixels per point. `dirty` lists the parts of the image that changed, in pixels.
+  /// `scale` is pixels per point, `dirty` is in pixels.
   public func show(_ image: CVPixelBuffer, scale: Double, dirty: [CGRect]? = nil) {
     queue.async {
       let isFirst = self.latest == nil // macOS reports no changes for the first image
@@ -59,7 +57,6 @@ public final class ScreenFeed {
     queue.async { self.isPaused = paused; paused ? self.next?.cancel() : self.changed(1) }
   }
 
-  /// The user typed or clicked, so the screen will probably change in a moment.
   public func expectChange() { queue.async { self.lastInput = nowMs() } }
 
   public func stop() { queue.sync { next?.cancel(); latest = nil; view = nil } }
@@ -71,7 +68,6 @@ public final class ScreenFeed {
     schedule(after: 0)
   }
 
-  /// Sends the newest picture as soon as the link has room. Pictures that were replaced meanwhile are never sent.
   private func schedule(after delay: Double) {
     next?.cancel()
     guard !isPaused else { return }
@@ -82,8 +78,7 @@ public final class ScreenFeed {
       let calm = nowMs() - lastInput
       if calm < 400, pacer.isPolishing { return schedule(after: 400 - calm) }
       send()
-      // Then sharpen the picture while it sits still. Once sharp, one tiny frame per second gives WebRTC
-      // something to answer with if the other device ever asks for a fresh picture.
+      // Once sharp, one tiny frame per second gives WebRTC something to answer with if the other device asks for a fresh picture.
       let quiet = nowMs() - lastChange
       schedule(after: quiet < 60 ? 70 - quiet : pacer.isSharp ? 1000 : 16)
     }
@@ -99,7 +94,6 @@ public final class ScreenFeed {
     output.capturer(capturer, didCapture: RTCVideoFrame(buffer: RTCCVPixelBuffer(pixelBuffer: pixels), rotation: tag, timeStampNs: now))
   }
 
-  /// The exact picture that would be sent. Used by the network test to score sharpness.
   public func preview(_ image: CVPixelBuffer, _ view: Viewport) -> CVPixelBuffer? { queue.sync { crop(image, to: view) } }
 
   private func crop(_ image: CVPixelBuffer, to view: Viewport) -> CVPixelBuffer? {

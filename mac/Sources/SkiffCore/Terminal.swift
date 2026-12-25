@@ -5,7 +5,7 @@ final class Terminal {
   private let queue = DispatchQueue(label: "app.skiff.terminal")
   private let writing = DispatchQueue(label: "app.skiff.typing") // a shell that waits for us to read takes no input, so this must not hold up reading
   private var master: Int32 = -1, reader: DispatchSourceRead?
-  private var recent = Data() // replayed when the other device comes back
+  private var recent = Data()
   private var send: ((Data) -> Void)?
 
   /// `send` may block. That pauses the shell instead of filling memory when the link is slow.
@@ -75,7 +75,7 @@ final class Terminal {
       if more <= 0 { break }
       count += more
     }
-    guard count > 0 else { // the shell ended; the next attach starts a new one
+    guard count > 0 else {
       reader?.cancel(); reader = nil; master = -1
       var status: Int32 = 0
       waitpid(child, &status, 0)

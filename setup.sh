@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Sets up Skiff on this Mac, on Cloudflare and on an Android device connected by USB. Safe to run again, which updates everything.
+# Safe to run again, which updates everything.
 set -euo pipefail
 cd "${0:A:h}"
 config="$HOME/Library/Application Support/Skiff/config.json"
@@ -14,7 +14,7 @@ url=$(print -r -- "$log" | grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' | hea
 [[ -n "$url" ]] || { echo "Couldn't find the Worker's address in Wrangler's answer above."; exit 1; }
 
 step "2/4  Your key to it"
-# Only a Mac with this secret can start a new group of devices on your Worker.
+# Only a Mac with this secret can create an account on your Worker while sign-up is closed.
 secret=$(plutil -extract setup raw "$config" 2>/dev/null) || secret=$(openssl rand -hex 32)
 print -rn -- "$secret" | wrangler secret put SETUP
 mkdir -p "${config:h}"
@@ -22,7 +22,7 @@ mkdir -p "${config:h}"
 mv "$config.new" "$config"
 
 secrets=$(wrangler secret list)
-if [[ "$secrets" == *'"ROOM"'* ]]; then print y | wrangler secret delete ROOM; fi # from the time when all devices shared one secret
+if [[ "$secrets" == *'"ROOM"'* ]]; then print y | wrangler secret delete ROOM; fi # an old secret that the Worker doesn't read
 if [[ "$secrets" != *TURN_KEY_TOKEN* ]]; then
   cat <<'TEXT'
 
@@ -40,7 +40,7 @@ fi
 
 step "3/4  Mac app"
 mac/build.sh
-for id in app.skiff.mac dev.skiff.mac; do osascript -e "quit app id \"$id\"" 2>/dev/null || true; done # the second is the ID it had before
+for id in app.skiff.mac dev.skiff.mac; do osascript -e "quit app id \"$id\"" 2>/dev/null || true; done # dev.skiff.mac is the ID of old installs
 rm -rf /Applications/Skiff.app
 cp -R mac/Skiff.app /Applications/
 open /Applications/Skiff.app

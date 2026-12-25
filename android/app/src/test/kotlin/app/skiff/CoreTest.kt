@@ -172,7 +172,6 @@ class CoreTest {
         for (two in listOf("\n", "\t", "\"", "é")) { assertTrue(fitsMessage(two.repeat(124_999))); assertFalse(fitsMessage(two.repeat(125_000))) }
     }
 
-    /** Stands in for the Mac, which answers after the last line. */
     private class Desk(val answer: String = """{"k":"saved","name":"a 2.txt"}""", val breaksAfter: Int = Int.MAX_VALUE) {
         val lines = mutableListOf<String>()
         val sizes = mutableListOf<Int>()
@@ -259,7 +258,7 @@ class CoreTest {
     @Test fun theKeyboardNeverShrinksTheMacToAThumbnail() {
         val camera = Camera().apply { setPhone(2400f, 1080f); setCovered(150f); setMac(1512f, 982f, 700f, 900f) }
         val whole = camera.seen
-        for (covered in 150..930 step 60) camera.setCovered(covered.toFloat()) // it slides in
+        for (covered in 150..930 step 60) camera.setCovered(covered.toFloat())
         assertEquals(1080 * 0.75f / 982, camera.scale, 0.001f)
         assertTrue("the pointer stays in sight", (900f - camera.y) * camera.scale in 0f..150f)
         for (covered in 930 downTo 150 step 60) camera.setCovered(covered.toFloat())

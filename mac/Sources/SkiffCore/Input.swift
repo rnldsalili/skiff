@@ -1,14 +1,13 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Turns touches, clicks and typing from the other device into Mac events.
 final class Input {
   /// Replaced in tests, so they never touch the real screen.
   var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
   private let source = CGEventSource(stateID: .hidSystemState)
   private var held: [CGMouseButton] = [], clicks = 1, clickFlags = CGEventFlags(), lastPointer = -1
   private var heldKeys = Set<CGKeyCode>()
-  private var restX = 0.0, restY = 0.0 // parts of a point not scrolled yet
+  private var restX = 0.0, restY = 0.0
   private var fitted: (window: AXUIElement, before: CGRect)?
 
   static let named: [String: CGKeyCode] = [
@@ -112,7 +111,6 @@ final class Input {
     return layout[character] ?? layout[small] ?? latin.firstIndex(of: small).map { (CGKeyCode($0), []) }
   }
 
-  /// One physical key on another Mac's keyboard going down or up.
   func key(code: CGKeyCode, isDown: Bool, modifiers names: [String]) {
     guard code < 128, let event = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: isDown) else { return }
     event.flags = event.flags.subtracting(Self.flags(Array(Self.modifiers.keys))).union(Self.flags(names)) // keeps what macOS marks arrows with
@@ -130,7 +128,7 @@ final class Input {
     }
   }
 
-  /// Which key types which character on the keyboard layout in use. Must run on the main thread.
+  /// Must run on the main thread.
   static func layout() -> Layout {
     guard let input = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
       let property = TISGetInputSourceProperty(input, kTISPropertyUnicodeKeyLayoutData) else { return [:] }
@@ -153,7 +151,6 @@ final class Input {
     return map
   }
 
-  /// Resizes the front window to the other device's shape, on the display it shows, and says where it ended up. A second call puts it back.
   @MainActor func fitWindow(aspect: Double, on display: Int, of app: pid_t? = NSWorkspace.shared.frontmostApplication?.processIdentifier) -> CGRect? {
     guard aspect.isFinite, aspect > 0.1, aspect < 10, let app, let main = NSScreen.screens.first,
       let screen = NSScreen.screens.first(where: { $0.displayID == display }) else { return nil }

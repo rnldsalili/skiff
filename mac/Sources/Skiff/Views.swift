@@ -21,14 +21,13 @@ struct ControlView: View {
   }
 }
 
-/// Lets the sky go up behind the title bar. SwiftUI's toolbarBackgroundVisibility does nothing in a window that AppKit made.
+/// SwiftUI's toolbarBackgroundVisibility does nothing in a window that AppKit made.
 private struct TitleBar: NSViewRepresentable {
   let isClear: Bool
   func makeNSView(context: Context) -> NSView { NSView() }
   func updateNSView(_ view: NSView, context: Context) { DispatchQueue.main.async { view.window?.titlebarAppearsTransparent = isClear } }
 }
 
-/// This Mac is in no group yet.
 private struct Welcome: View {
   let model: Model
   @State private var code = ""
@@ -59,7 +58,6 @@ private struct Welcome: View {
   private var first: String { server != nil ? "" : "\n\nIs this your first Mac? Run setup.sh in the Skiff folder first." }
 }
 
-/// This Mac asked to join a group.
 private struct Waiting: View {
   let model: Model
 
@@ -70,7 +68,6 @@ private struct Waiting: View {
   }
 }
 
-/// This Mac was let in after a sign-in. Only the user can tell whether that was their own device.
 private struct Confirming: View {
   let fleet: Fleet, approver: Fleet.Device
 
@@ -82,7 +79,6 @@ private struct Confirming: View {
   }
 }
 
-/// Whether other devices may control this Mac, and what macOS has to allow for that.
 private struct BeingControlled: View {
   let model: Model, step: Model.Step
 
@@ -191,7 +187,7 @@ private struct DevicesView: View {
   }
 }
 
-/// A device whose Approve button was pressed. The code that people compare belongs to this one, whatever the list shows by then.
+/// The code that people compare belongs to this device, whatever the list shows by then.
 struct Approval { let id: String, name: String, approve: () -> Void }
 
 extension View {
@@ -203,7 +199,6 @@ extension View {
   }
 }
 
-/// One device in the list.
 private struct Card<Actions: View>: View {
   let symbol: String, title: String, detail: String
   @ViewBuilder let actions: Actions
@@ -303,7 +298,6 @@ struct SessionView: View {
   }
 }
 
-/// Puts one long-lived AppKit view in the window.
 private struct Hosted: NSViewRepresentable {
   let view: NSView
   func makeNSView(context: Context) -> NSView { view }
@@ -323,7 +317,6 @@ private struct Toast: View {
   }
 }
 
-/// A boat on the sea. Text goes in the sky, buttons go in the water.
 private struct Harbor<Controls: View, Content: View>: View {
   let title: String, note: String?
   let warning: String?, isAnchored: Bool
@@ -361,7 +354,6 @@ private struct Harbor<Controls: View, Content: View>: View {
   }
 }
 
-/// The boat from Look.kt, in a 100 by 100 square.
 private struct Boat: View {
   let isAnchored: Bool
 

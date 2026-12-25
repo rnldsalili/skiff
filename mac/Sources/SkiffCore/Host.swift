@@ -2,12 +2,10 @@ import AppKit
 import IOKit.pwr_mgt
 import WebRTC
 
-/// Everything the two devices say to each other once connected, except video, sound, files and terminal bytes.
 struct Message: Codable {
   var t: String
   var n: Int?, x: Double?, y: Double?, w: Double?, h: Double?, pw: Int?, ph: Int?
   var b: String?, c: Int?, s: String?, m: [String]?, at: Double?, on: Bool?, d: [Shown]?
-  /// A display the other device can choose.
   struct Shown: Codable { let n: Int, s: String, w: Double, h: Double }
 }
 
@@ -18,7 +16,6 @@ public let webRTCSettings: Void = RTCInitFieldTrialDictionary([
   "WebRTC-Bwe-ProbingConfiguration": "skip_if_est_larger_than_fraction_of_max:0.8",
 ])
 
-/// Sends this Mac's screen over a connection, as fast as its way through the network allows.
 public final class Uplink {
   private let peer: RTCPeerConnection
   private var most = 100_000_000 // after `init`, only WebRTC's own thread uses it
@@ -43,7 +40,7 @@ public final class Uplink {
     }
   }
 
-  /// Call this when the connection takes another way through the network. The other device's list of addresses, which tells a relay from the rest, can arrive after its first packets.
+  /// The other device's addresses, which tell a relay from the rest, can arrive after its first packets, so this waits.
   public func moved() {
     DispatchQueue.global().asyncAfter(deadline: .now() + 2) { [weak self] in
       self?.peer.statistics { report in
@@ -60,12 +57,11 @@ public final class Uplink {
 }
 
 extension RTCStatisticsReport {
-  /// The way through the network that is in use.
   var route: RTCStatistics? { (statistics.values.first { $0.type == "transport" }?.values["selectedCandidatePairId"] as? String).flatMap { statistics[$0] } }
   var isRelayed: Bool { ["localCandidateId", "remoteCandidateId"].contains { (route?.values[$0] as? String).flatMap { statistics[$0] }?.values["candidateType"] as? String == "relay" } }
 }
 
-/// What a session reaches on this Mac. Tests put stand-ins here, so they never touch the real things.
+/// Tests put stand-ins here, so they never touch the real things.
 public struct Desk {
   public struct Demo {
     public let displays: [Display], start: (_ display: Int, @escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void
@@ -78,17 +74,15 @@ public struct Desk {
   /// ⌃⌘Q. Looking up the key needs the main thread, so this must not run on it.
   public var lock: () -> Void = { DispatchQueue.global().async { Input().key("q", modifiers: ["cmd", "ctrl"]) } }
   public var mission: () -> Void = { NSWorkspace.shared.open(URL(filePath: "/System/Applications/Mission Control.app")) }
-  /// Made-up displays and a test tone instead of the real screen and sound.
   public var demo: Demo?
   public init() {}
 }
 
-/// Lets the devices in this Mac's group see and control it. Use it on the main thread.
+/// Use it on the main thread.
 public final class SkiffHost {
   public enum State: Equatable { case off, offline, waiting, connected(String) }
   public var onState: (State) -> Void = { _ in }
   public var onConnected: (String) -> Void = { _ in }
-  /// Locks the screen when a device closes its session, or has been gone for `patience` seconds.
   public var locksAfterwards = false
   public var patience = 30.0
   public var desk = Desk()
@@ -115,7 +109,6 @@ public final class SkiffHost {
     report()
   }
 
-  /// Ends the session, but leaves work in the terminal running.
   public func stop() {
     guard isAllowed else { return }
     isAllowed = false
@@ -179,7 +172,6 @@ public final class SkiffHost {
   }
 }
 
-/// Asks macOS not to sleep for as long as this exists.
 final class Assertion {
   private var id = IOPMAssertionID(0)
   init(_ type: String) { IOPMAssertionCreateWithName(type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Skiff remote control" as CFString, &id) }

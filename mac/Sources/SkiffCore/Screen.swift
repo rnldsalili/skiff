@@ -1,13 +1,13 @@
 import AppKit
 import ScreenCaptureKit
 
-/// Captures one display. macOS only delivers an image when something changed, so a still screen costs nothing.
+/// macOS only delivers an image when something changed.
 final class Screen: NSObject, SCStreamOutput, SCStreamDelegate {
   private let onImage: (CVPixelBuffer, Double, [CGRect]?) -> Void
   private let onDisplay: (_ shown: Display, _ all: [Display]) -> Void
   private let queue = DispatchQueue(label: "app.skiff.capture", qos: .userInteractive)
   private var stream: SCStream?, observer: NSObjectProtocol?, running: Task<Void, Never>?
-  private var scale = 1.0, isNew = false // whether the next image is a display's first
+  private var scale = 1.0, isNew = false
   private var wanted: Int?
 
   init(onDisplay: @escaping (_ shown: Display, _ all: [Display]) -> Void, onImage: @escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) {

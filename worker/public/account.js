@@ -20,7 +20,6 @@ function show(title, lead, ...parts) {
   for (const id of ["check", "signin", "devices", "passkeys", "delete"]) $(id).hidden = !parts.includes(id);
 }
 
-/** Runs what a button does, once at a time, and says what went wrong. */
 async function run(button, action) {
   $("problem").hidden = true;
   button.disabled = true;
@@ -42,8 +41,6 @@ function element(tag, text, className = "") {
   return made;
 }
 
-// MARK: signing in
-
 function start() {
   if (!joining) return show("Your account", "See your devices, and remove one you lost.", "signin");
   $("name").textContent = joining.name;
@@ -63,8 +60,6 @@ async function signIn() {
   show("Almost done", `Skiff now asks about “${joining.name}” on the devices you already use. Approve it there if both devices show the same code. You can close this page.`);
   $("title").focus();
 }
-
-// MARK: managing
 
 function row(title, detail, question, remove, isLast = false) {
   const item = document.createElement("li"), text = document.createElement("div"), buttons = element("span", "", "row");

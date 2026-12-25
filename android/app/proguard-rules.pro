@@ -3,5 +3,5 @@
 -keep class org.jni_zero.** { *; }
 # The code scanner creates these by name.
 -keep class * implements com.google.firebase.components.ComponentRegistrar { <init>(); }
-# Mentioned by WebRTC but not shipped with it, and only used by a function nobody calls.
+# WebRTC mentions it without shipping it, in a function nobody calls.
 -dontwarn org.jni_zero.JniZeroJni

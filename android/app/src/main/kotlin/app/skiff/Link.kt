@@ -17,10 +17,10 @@ import java.nio.ByteBuffer
 import java.security.PrivateKey
 import java.util.UUID
 
-/** The connection to one Mac. Everything here runs on the main thread, except sending, which any thread may do. */
+/** Main thread only, except sending, which any thread may do. */
 class Link(
     context: Context, private val fleet: Fleet, val mac: String, private val key: PrivateKey,
-    private var take: Boolean, // whether this may push out another device: only right after the tap, never when trying again later
+    private var take: Boolean, // only right after the tap may this push out another device, never when trying again
     surface: Surface, private val listener: Listener,
 ) {
     interface Listener {
@@ -31,9 +31,7 @@ class Link(
         fun onSound(message: ByteArray)
         fun onFiles(message: JSONObject)
         fun onStats(text: String, isLate: Boolean)
-        /** Today's relay allowance is used up, so only direct connections work. */
         fun onLimited()
-        /** The connection is over and won't come back by itself. [why] is what the Mac said, or "removed". */
         fun onEnd(why: String)
     }
 
@@ -49,8 +47,8 @@ class Link(
     private val sending = Any() // a channel that is thrown away in the middle of a send crashes the app
     private var channels = emptyMap<String, DataChannel>() // only with [sending] held
     private var closed = false
-    private var isOpen = false // the control channel works
-    private var isLimited = false // whether today's share of the relay is used up
+    private var isOpen = false
+    private var isLimited = false
     private var roundTrip = 0L
     @Volatile private var lastPong = 0L
     private var lastBytes = 0L
@@ -79,20 +77,17 @@ class Link(
 
     fun send(channel: String, message: JSONObject) = send(channel, message.toString().toByteArray(), false)
 
-    /** False if it can't get through. */
     fun send(channel: String, bytes: ByteArray, binary: Boolean = true) = synchronized(sending) {
         runCatching { channels[channel]?.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), binary)) }.getOrNull() == true
     }
 
     fun canSend(channel: String) = synchronized(sending) { runCatching { channels[channel]?.state() == DataChannel.State.OPEN }.getOrDefault(false) }
 
-    /** How many bytes still wait to leave. */
     fun waiting(channel: String) = synchronized(sending) { runCatching { channels[channel]?.bufferedAmount() }.getOrNull() ?: 0 }
 
-    /** Cancels only what is scheduled for later. News from the connection waits in the same queue and must get through. */
+    /** News from the connection waits in the same queue and must get through. */
     private fun stopTimers() = main.removeCallbacksAndMessages(timers)
 
-    /** Forgets the connection but keeps the factory, ready to connect again. */
     private fun drop() {
         synchronized(sending) {
             channels.values.forEach { it.unregisterObserver(); it.dispose() }
@@ -103,7 +98,7 @@ class Link(
         isOpen = false
     }
 
-    /** Meets the Mac again from the start, over a new line, because the old one may be dead without knowing it. */
+    /** Over a new line, because the old one may be dead without knowing it. */
     private fun retry(after: Long) {
         stopTimers()
         main.postDelayed({
@@ -122,7 +117,6 @@ class Link(
         listener.onEnd(why)
     }
 
-    /** Runs whenever the Worker lists the devices, and calls the Mac if it is there. */
     fun look() {
         if (closed) return
         if (mac !in fleet.trusted) return end("removed")
@@ -131,14 +125,13 @@ class Link(
         if (fleet.find(mac)?.isReady == true) { if (id.isEmpty()) hello() } else gone()
     }
 
-    /** The line to the Worker broke, and with it whatever the Mac was about to answer. */
+    /** Whatever the Mac was about to answer is lost with the line, so the next list has to start a new call. */
     fun cut() {
         if (closed || isOpen) return
         stopTimers()
         drop()
     }
 
-    /** Keeps waiting: the Worker says when the Mac is back. */
     fun gone() {
         if (closed || isOpen) return
         stopTimers()

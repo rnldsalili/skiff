@@ -11,7 +11,7 @@ import java.io.InputStream
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-/** What another app handed over through the Share menu, or what the user picked in Skiff itself. Only once [isAgreed] may it leave without asking. */
+/** Only once [isAgreed] may it leave without asking, because any app can share something. */
 class Shared(val files: List<Uri>, val text: String?, val isAgreed: Boolean = false) {
     val title get() = if (text != null) "your text" else if (files.size == 1) "your file" else "your ${files.size} files"
     fun agreed() = Shared(files, text, isAgreed = true)
@@ -29,10 +29,8 @@ class Shared(val files: List<Uri>, val text: String?, val isAgreed: Boolean = fa
     }
 }
 
-/** Something the user can read and act on. */
 class Problem(text: String) : IOException(text)
 
-/** Sends one file at a time: a line that names it, its pieces, a line that ends it. Then the Mac answers. Runs on its own thread. */
 class FileSender(private val send: (bytes: ByteArray, isPiece: Boolean) -> Boolean, private val waiting: () -> Long) {
     private val answers = LinkedBlockingQueue<JSONObject>()
     @Volatile private var isCancelled = false
@@ -41,7 +39,6 @@ class FileSender(private val send: (bytes: ByteArray, isPiece: Boolean) -> Boole
     fun lost() = answers.put(JSONObject().put("k", "failed").put("why", LOST))
     fun cancel() { isCancelled = true }
 
-    /** Returns the name the file got on the Mac. */
     fun send(name: String, size: Long, file: InputStream, onSent: (Long) -> Unit = {}): String {
         answers.clear()
         push(JSONObject().put("k", "file").put("name", name).put("size", size).toString().toByteArray(), false)
@@ -62,7 +59,7 @@ class FileSender(private val send: (bytes: ByteArray, isPiece: Boolean) -> Boole
         return result(answers.poll(60, TimeUnit.SECONDS) ?: throw Problem("Your Mac didn't say that it arrived. Look in its Downloads folder."))
     }
 
-    /** A file's name and size. The size that apps list can be wrong, so it comes from the file itself, by counting if need be. */
+    /** The size that apps list can be wrong, so it comes from the file itself. */
     fun describe(files: ContentResolver, uri: Uri): Pair<String, Long> {
         val name = files.query(uri, null, null, null, null)?.use { row ->
             row.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 && row.moveToFirst() }?.let(row::getString)

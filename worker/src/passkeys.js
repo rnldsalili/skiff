@@ -10,7 +10,6 @@ const url64 = { alphabet: "base64url" };
 const from64 = (text) => Uint8Array.fromBase64(text, url64);
 const importKey = (key, alg) => crypto.subtle.importKey("spki", from64(key), ALGORITHMS[alg], false, ["verify"]);
 
-/** Returns the challenge and the signed facts, or throws. `site` is the URL of the page, seen from here. */
 async function read({ clientDataJSON, authenticatorData }, type, site) {
   const client = JSON.parse(new TextDecoder().decode(from64(clientDataJSON)));
   const data = from64(authenticatorData);
@@ -20,7 +19,6 @@ async function read({ clientDataJSON, authenticatorData }, type, site) {
   return { challenge: String(client.challenge), data, counter: new DataView(data.buffer, data.byteOffset).getUint32(33) };
 }
 
-/** A new passkey. Throws when something about it is wrong. */
 export async function readNewPasskey(answer, site) {
   const { challenge, data, counter } = await read(answer, "webauthn.create", site);
   const { id, publicKey, alg } = answer;
@@ -31,7 +29,6 @@ export async function readNewPasskey(answer, site) {
   return { challenge, passkey: { id, key: publicKey, alg, counter } };
 }
 
-/** A sign-in with a passkey we know. Throws when something about it is wrong. */
 export async function readSignIn(answer, passkey, site) {
   const { challenge, data, counter } = await read(answer, "webauthn.get", site);
   const signed = new Uint8Array([...data, ...new Uint8Array(await crypto.subtle.digest("SHA-256", from64(answer.clientDataJSON)))]);

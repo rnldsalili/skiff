@@ -86,11 +86,9 @@ private val NIGHT = Water(Color(0xFF0B1C29), Color(0xFFE3EEF2), Color(0xFFFFB59C
 @OptIn(ExperimentalTextApi::class)
 private val JOST = FontFamily(listOf(400, 500, 600).map { Font(R.font.jost, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it))) })
 
-/** A phone on its side, where height is scarce and buttons go next to each other. */
 @Composable
 fun isShort() = LocalConfiguration.current.screenHeightDp < 480
 
-/** What to call this device in a sentence. */
 val Context.here get() = if (resources.configuration.smallestScreenWidthDp < 600) "phone" else "tablet"
 
 @Composable
@@ -106,21 +104,19 @@ fun SkiffTheme(content: @Composable () -> Unit) = MaterialTheme(
         titleMedium = TextStyle(fontFamily = JOST, fontWeight = FontWeight(600), fontSize = 18.sp),
         labelLarge = TextStyle(fontFamily = JOST, fontWeight = FontWeight(500), fontSize = 16.sp),
         labelMedium = TextStyle(fontFamily = JOST, fontWeight = FontWeight(500), fontSize = 13.sp),
-        labelSmall = TextStyle(fontFamily = JOST, fontWeight = FontWeight(400), fontSize = 13.sp, fontFeatureSettings = "tnum"), // digits stay put as they change
+        labelSmall = TextStyle(fontFamily = JOST, fontWeight = FontWeight(400), fontSize = 13.sp, fontFeatureSettings = "tnum"),
     ),
     content = content,
 )
 
-/** What the boat is doing, which tells how the connection is doing. */
 enum class Boat { Moored, Sailing, Anchored }
 
-/** A boat on the sea. Text goes in the sky, buttons go in the water, and the boat takes the room that is left. */
 @Composable
 fun Sea(title: String, body: String?, boat: Boat, modifier: Modifier = Modifier, warning: String? = null, content: @Composable ColumnScope.() -> Unit = {}, controls: @Composable () -> Unit) {
     val water = if (isSystemInDarkTheme()) NIGHT else DAY
     val tide by rememberInfiniteTransition().animateFloat(0f, 1f, infiniteRepeatable(tween(if (boat == Boat.Sailing) 3000 else 9000, easing = LinearEasing)))
     var textEnd by remember { mutableFloatStateOf(0f) }
-    var shore by remember { mutableFloatStateOf(0f) } // where the buttons start
+    var shore by remember { mutableFloatStateOf(0f) }
     val wave = remember { Path() }
     Column(
         modifier.fillMaxSize().drawBehind {
@@ -136,7 +132,6 @@ fun Sea(title: String, body: String?, boat: Boat, modifier: Modifier = Modifier,
             band(wave, water.near, surface + 44.dp.toPx(), 7.dp.toPx(), size.width, tide)
         }.safeDrawingPadding().padding(horizontal = 28.dp, vertical = if (isShort()) 8.dp else 24.dp),
     ) {
-        // A tall screen has its boat in the middle, a wide one keeps everything else to the left of it.
         val side = LocalConfiguration.current.let { if (it.screenWidthDp > it.screenHeightDp) Alignment.Start else Alignment.CenterHorizontally }
         Column(Modifier.weight(1f).align(side).widthIn(max = 420.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
             Column(Modifier.onPlaced { textEnd = it.positionInRoot().y + it.size.height }, Arrangement.spacedBy(10.dp)) {
@@ -153,7 +148,6 @@ fun Sea(title: String, body: String?, boat: Boat, modifier: Modifier = Modifier,
     }
 }
 
-/** Water from [y] down, with a wavy top that moves by whole waves so that it repeats without a jump. */
 private fun DrawScope.band(path: Path, color: Color, y: Float, height: Float, length: Float, tide: Float) {
     val half = length / 2
     path.rewind()
@@ -182,7 +176,7 @@ private fun DrawScope.boat(boat: Boat, side: Float, keel: Offset, tide: Float) {
     }
 }
 
-// The boat in a 100 by 100 square. icon.xml and mac/icon.svg use the same shapes.
+// icon.xml, mac/icon.svg, Views.swift and the website's boat.svg repeat these shapes.
 private fun shape(data: String) = PathParser().parsePathString(data).toPath()
 private val MAIN = shape("M53,7 C65,26 75,46 79,68 L53,68 Z")
 private val JIB = shape("M46.5,16 C41,36 32,54 20,68 L46.5,68 Z")
@@ -196,7 +190,6 @@ fun SailButton(text: String, enabled: Boolean = true, onClick: () -> Unit) = But
     contentPadding = PaddingValues(horizontal = 24.dp, vertical = 17.dp),
 ) { Text(text, style = MaterialTheme.typography.titleMedium) }
 
-/** A sheet that lies in the sky, for lists. */
 @Composable
 fun Paper(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) = if (isSystemInDarkTheme()) Sheet(DOCK_KEY, DOCK_TEXT, modifier, content) else Sheet(SAIL, INK, modifier, content)
 

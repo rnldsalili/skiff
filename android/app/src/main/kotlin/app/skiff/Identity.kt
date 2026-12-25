@@ -28,7 +28,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** Every device signs with its own P-256 key. Its id is the start of that key's hash, so nobody can swap the key behind an id. */
+/** An id is the start of its key's hash, so nobody can swap the key behind it. */
 object Crypto {
     private const val SIGNATURE = "SHA256withECDSA"
     // What X.509 puts before the 65 bytes of a P-256 key.
@@ -44,7 +44,6 @@ object Crypto {
         return Base64.getEncoder().encodeToString(byteArrayOf(4) + part(point.affineX) + part(point.affineY))
     }
 
-    /** Null if [key] isn't one. */
     fun id(key: String): String? = runCatching { Base64.getDecoder().decode(key) }.getOrNull()?.takeIf { it.size == 65 }?.let { hash(it).take(32) }
 
     fun sign(key: PrivateKey, text: String): String =
@@ -66,7 +65,6 @@ object Crypto {
     fun check(id: String) = id.take(20).uppercase().chunked(4).joinToString(" ")
 }
 
-/** What a pairing code says: where to meet, which group, who invites, and the secret that proves the invitation. */
 class Code(val url: String, val group: String, val inviter: String, private val secret: String) {
     val invite get() = Crypto.hash("skiff2|invite|$secret")
     fun proof(id: String) = Crypto.mac(secret, "skiff2|join|$group|$id")
@@ -79,7 +77,6 @@ class Code(val url: String, val group: String, val inviter: String, private val 
 
         fun isId(text: String) = ID.matches(text)
 
-        /** Reads what another device shows, or returns null if it is some other code. */
         fun parse(text: String): Code? {
             val parts = text.trim().split("|")
             if (parts.size != 5 || parts[0] != "skiff2" || !Regex("wss?://[^\\s/]+").matches(parts[1]) || !parts.drop(2).all(::isId)) return null
@@ -90,7 +87,6 @@ class Code(val url: String, val group: String, val inviter: String, private val 
     }
 }
 
-/** A device of the group, as the Worker lists it. */
 data class Device(
     val id: String, val key: String, val name: String, val kind: String,
     val online: Boolean = false, val host: Boolean = false, val busy: String = "", val seen: Long = 0,
@@ -104,17 +100,16 @@ data class Device(
     )
 }
 
-/** One device vouching for another. */
 data class Add(val id: String, val by: String, val sig: String)
 
 /** Whom this device trusts. It decides that itself, so even a Worker that lies can't add a device. */
 class Trust(trusted: Map<String, String> = emptyMap(), dropped: Set<String> = emptySet(), isUnchecked: Boolean = false, approver: String = "") {
-    /** Id to key. A key is empty until the Worker first lists that device. */
+    /** Id to key. A key is empty while the Worker hasn't listed that device. */
     var trusted = trusted; private set
     var dropped = dropped; private set
-    /** Signing in names nobody to trust, so this device trusts nobody until the user has compared the [approver]'s code. */
+    /** Signing in names nobody to trust, so nobody is trusted before the user has compared the [approver]'s code. */
     var isUnchecked = isUnchecked; private set
-    /** Who let this device in, as the Worker first told it. */
+    /** Set once, so that the Worker can't change it while the user compares codes. */
     var approver = approver; private set
 
     fun update(group: String, self: String, selfKey: String, devices: List<Device>, adds: List<Add>, by: String = "") {
@@ -135,10 +130,8 @@ class Trust(trusted: Map<String, String> = emptyMap(), dropped: Set<String> = em
         trusted = trusted.filterKeys { it in listed }
     }
 
-    /** Whether there is nobody left to compare codes with. */
     fun lacksApprover(devices: List<Device>) = isUnchecked && devices.none { it.id == approver }
 
-    /** The user saw the same code on the approver. */
     fun confirm() {
         if (!isUnchecked || approver.isEmpty()) return
         isUnchecked = false
@@ -151,7 +144,7 @@ class Trust(trusted: Map<String, String> = emptyMap(), dropped: Set<String> = em
     }
 }
 
-/** This device's place in the group. Without the private key, which only the [Vault] has, it can look but not control. */
+/** Without the private key, which only the [Vault] has, this can look but not control. */
 class Membership(context: Context) {
     private val saved = context.getSharedPreferences("device", Context.MODE_PRIVATE)
     private val ownName = clean(Settings.Global.getString(context.contentResolver, Settings.Global.DEVICE_NAME) ?: Build.MODEL).ifEmpty { "Android" }
@@ -165,10 +158,9 @@ class Membership(context: Context) {
     val web get() = web(url)
     val isMember get() = group.isNotEmpty()
 
-    /** When signing in on the web page began, or 0. */
+    /** 0 when nobody is signing in. */
     val signInAt get() = saved.getLong("signInAt", 0)
 
-    /** False until the first list of devices arrived. */
     val wasLetIn get() = trust.run { if (isUnchecked) approver.isNotEmpty() else trusted.values.none(String::isEmpty) }
 
     var name: String
@@ -200,18 +192,17 @@ class Membership(context: Context) {
         fun web(url: String) = url.replaceFirst("ws", "http")
         fun clean(name: String) = name.trim().take(40).trim()
 
-        /** How a device introduces itself. The Worker only ever gets the token's hash. */
+        /** The Worker stores only the token's hash. */
         fun card(id: String, key: String, name: String, token: String): JSONObject =
             JSONObject().put("id", id).put("key", key).put("name", name).put("kind", "android").put("token", Crypto.hash(token))
     }
 }
 
-/** Keeps the private key encrypted with a hardware key that only works for five minutes after your fingerprint or PIN. */
 class Vault(context: Context) {
     private val saved = context.getSharedPreferences("vault", Context.MODE_PRIVATE)
     private val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-    /** Throws if the phone has no screen lock, or has not been unlocked with it in the last five minutes. */
+    /** Throws if the phone was not unlocked with its screen lock in the last five minutes. */
     fun save(key: PrivateKey) {
         val cipher = Cipher.getInstance(AES).apply { init(Cipher.ENCRYPT_MODE, key() ?: newKey()) }
         saved.edit().putString("sealed", Base64.getEncoder().encodeToString(cipher.iv + cipher.doFinal(key.encoded))).apply()

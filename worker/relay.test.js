@@ -5,7 +5,6 @@ import { iceServers } from "./src/relay.js";
 const HOUR = 3_600_000, realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; });
 
-/** Stands in for Cloudflare and for a group's storage. */
 function start(env = {}, mayRelay = async () => assert.fail("only a server with a cap counts altogether")) {
   const asked = [], kept = new Map();
   globalThis.fetch = async (url, { body }) => {

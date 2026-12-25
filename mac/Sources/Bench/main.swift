@@ -1,6 +1,4 @@
-// Runs both ends of a session through a simulated bad network and reports delay, frame gaps and sharpness.
-// Usage: Bench <kbps> <round trip ms> <loss %> [builtin]
-// `Bench host`, `Bench control` and `Bench devices` try everything through a Worker, see DemoHost.swift, Control.swift and Devices.swift.
+// Usage: Bench <kbps> <round trip ms> <loss %> [builtin], or Bench host, control or devices
 import AppKit
 import SkiffCore
 import WebRTC
@@ -16,7 +14,6 @@ let kbps = Double(arguments[1])!, roundTrip = Double(arguments[2])!, loss = Doub
 let builtin = arguments.contains("builtin")
 let (W, H) = (1080, 2280)
 
-/// One UDP port that stands in for the peer at `target`. Passes on what it hears, slowly and with losses.
 final class Hop {
   let fd = socket(AF_INET, SOCK_DGRAM, 0)
   private(set) var port: UInt16 = 0
@@ -94,7 +91,6 @@ func psnr(_ a: [UInt8], _ b: [UInt8]) -> Double {
   return sum == 0 ? 99 : 10 * log10(255 * 255 * Double(a.count) / Double(sum))
 }
 
-// A made-up page of coloured code, three screens tall, with a second different page beside it.
 let page: CGImage = {
   let c = CGContext(data: nil, width: W * 2, height: H * 3, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
   for side in 0..<2 {
@@ -130,7 +126,6 @@ let none = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: n
 let mac = Peer(), phone = Peer(), toPhone = Hop(), toMac = Hop(), sink = Sink()
 (toPhone.exit, toMac.exit) = (toMac, toPhone)
 for p in [mac, phone] { p.pc = factory.peerConnection(with: config, constraints: none, delegate: p) }
-// Each side is given the simulated network's address in place of the other's real one.
 func route(_ from: Peer, _ to: Peer, standIn: Hop) {
   var used = false
   from.onCandidate = { c in
@@ -157,7 +152,6 @@ try await phone.pc.setLocalDescription(answer); try await mac.pc.setRemoteDescri
 while mac.pc.connectionState != .connected { try await Task.sleep(nanoseconds: 5_000_000) }
 mac.uplink?.opened()
 
-// Scrolling, then typing, then a jump to a different page that then sits still.
 var sent: [Double] = []
 let jump = 420
 for i in 0..<jump + 1 {
@@ -165,7 +159,6 @@ for i in 0..<jump + 1 {
   if i == 0 { feed.look(at: Viewport(id: 1, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H)) }
   if i == jump { feed.look(at: Viewport(id: 2, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H)) }
   if i >= 180, i < jump, i % 6 == 0 { feed.expectChange() }
-  // Real typing leaves gaps between frames; only every sixth differs.
   if i < 180 || i >= jump || i % 6 == 0 { feed.show(p, scale: 1, dirty: i >= 180 && i < jump ? [CGRect(x: 0, y: H - 726, width: W, height: 26), CGRect(x: 0, y: 0, width: 512, height: 32)] : nil); sent.append(now()) } else { sent.append(0) }
   try await Task.sleep(nanoseconds: 16_000_000)
 }

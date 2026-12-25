@@ -12,7 +12,6 @@ import java.nio.ByteOrder
 import java.util.TreeMap
 import kotlin.concurrent.thread
 
-/** Puts sound packets back in order. Holds the first few back so that small delays stay unheard, and drops what comes too late. */
 class PacketOrder {
     private val waiting = TreeMap<Int, ByteArray>()
     private var last: Int? = null
@@ -31,7 +30,7 @@ class PacketOrder {
         last = waiting.firstKey() - 1
     }
 
-    /** The next packet to play, [SILENCE] in place of a lost one so that the rest stays on time, or null while there are too few. */
+    /** [SILENCE] stands in for a lost packet so that the rest stays on time. Null while there are too few. */
     fun take(): ByteArray? {
         if (isFilling && waiting.size < HELD) return null
         val number = waiting.firstEntry()?.key ?: return null
@@ -43,7 +42,6 @@ class PacketOrder {
         return waiting.remove(number)
     }
 
-    /** Playing ran dry, so it holds a few back again. */
     fun refill() { isFilling = true }
 
     companion object {
@@ -53,7 +51,6 @@ class PacketOrder {
     }
 }
 
-/** Plays the Mac's sound until it is closed. */
 class Speaker {
     @Volatile var isMuted = false
     private val order = PacketOrder()
@@ -121,7 +118,7 @@ class Speaker {
         val KIND: AudioAttributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
         private const val RATE = 48000
         private const val BUFFER = 40L // ms
-        /** The header an Opus file would start with, which Android's decoder insists on: version 1, two channels, nothing to skip. */
+        /** The header of an Opus file, which Android's decoder insists on: version 1, two channels, nothing to skip. */
         private val HEAD: ByteBuffer get() = ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN).put("OpusHead".toByteArray()).put(1).put(2).putShort(0).putInt(RATE).putShort(0).put(0).apply { flip() }
     }
 }

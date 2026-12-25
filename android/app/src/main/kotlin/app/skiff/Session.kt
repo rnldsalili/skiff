@@ -26,15 +26,12 @@ import kotlin.concurrent.thread
 
 data class Display(val number: Long, val name: String)
 
-/** The file on its way to the Mac. */
 data class Transfer(val name: String, val number: Int, val count: Int, val percent: Int)
 
-/** Things one tap does on the Mac. */
 enum class Shortcut(val label: String, val spoken: String) {
     App("last app", "Switch to the last app"), Mission("windows", "Show all windows on the Mac"), Search("search", "Search on the Mac"),
     Copy("copy", "Copy on the Mac"), Paste("paste", "Paste on the Mac"), Undo("undo", "Undo on the Mac");
 
-    /** What the Mac receives for it. */
     fun messages(): List<JSONObject> {
         fun key(name: String) = listOf(JSONObject().put("t", "key").put("s", name).put("m", JSONArray(listOf("cmd"))))
         fun code(code: Int, isDown: Boolean, held: List<String>) = JSONObject().put("t", "code").put("c", code).put("on", isDown).put("m", JSONArray(held))
@@ -49,16 +46,15 @@ enum class Shortcut(val label: String, val spoken: String) {
         }
     }
 
-    private companion object { const val COMMAND = 55; const val TAB = 48 } // the Mac's numbers for these keys
+    private companion object { const val COMMAND = 55; const val TAB = 48 } // the Mac's key codes
 }
 
 /** A message over 256 KB closes the connection, and line breaks and quotes take more room in one. */
 fun fitsMessage(text: String) = JSONObject.quote(text).toByteArray().size <= 250_000
 
-/** Keeps Android from showing what was copied. The name is ClipDescription.EXTRA_IS_SENSITIVE, which Android 13 added. */
+/** Keeps Android from showing what was copied. This is ClipDescription.EXTRA_IS_SENSITIVE, which only Android 13 and up has. */
 fun ClipData.markSecret() = apply { description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } }
 
-/** Everything that lives from Connect to Disconnect. */
 class Session(private val context: Context, fleet: Fleet, val mac: Device, val key: PrivateKey, take: Boolean, private val onEnd: (Session, why: String) -> Unit) : Link.Listener {
     var status by mutableStateOf(Link.Status.Connecting); private set
     var stats by mutableStateOf(""); private set
@@ -75,8 +71,8 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
     private var wantsClipboard = false // the Mac may answer once, but never fill this clipboard by itself
     @Volatile private var speaker: Speaker? = null
     private var sender: FileSender? = null
-    private var outbox: Shared? = null // waits for the connection
-    @Volatile private var unsent: Shared? = null // what is left of the files on their way
+    private var outbox: Shared? = null
+    @Volatile private var unsent: Shared? = null
     private var terminalSize: Pair<Int, Int>? = null
     private val main = Handler(Looper.getMainLooper())
     val screen = ScreenView(context) { channel, message -> link.send(channel, message) }
@@ -84,7 +80,7 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
     val terminal by lazy { terminalPage(context) }
     private val link: Link = Link(context, fleet, mac.id, key, take, screen.surface, this)
 
-    /** [isDone] tells the Mac that the user is done, rather than only away for a moment. Returns what it had no time to send. */
+    /** [isDone] means that the user is done, rather than only away for a moment. */
     fun close(isDone: Boolean): Shared? {
         if (hasSound) hush()
         sender?.cancel()
@@ -157,7 +153,6 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
     }
 
     private val audio = context.getSystemService(AudioManager::class.java)
-    /** Lets a call or another player have the phone's sound. */
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(Speaker.KIND).setOnAudioFocusChangeListener({ change ->
         when (change) {
             AudioManager.AUDIOFOCUS_LOSS -> if (hasSound) { toggleSound(); note = "The Mac's sound is off, because another app is playing now." }
@@ -179,8 +174,6 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
         audio.abandonAudioFocusRequest(focus)
     }
 
-    // MARK: clipboard and files
-
     private val clipboard get() = context.getSystemService(ClipboardManager::class.java)
 
     fun askForClipboard() { wantsClipboard = control("getclip") }
@@ -200,7 +193,6 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
         note = "Copied from ${mac.name}."
     }
 
-    /** Sends what another app shared, now or as soon as the Mac is connected. */
     fun send(shared: Shared) {
         if (outbox != null || transfer != null && shared.text == null) note = "Skiff is still sending your other files. Wait until they're done, then try again."
         else if (status != Link.Status.Connected) outbox = shared.agreed()
@@ -249,14 +241,11 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
         }
     }
 
-    // MARK: terminal
-
     fun showTerminal(on: Boolean) {
         inTerminal = on
         if (on) attachTerminal() else control("terminal") { put("on", false) }
     }
 
-    /** Waits for the page to know its size, so programs draw correctly from the start. */
     private fun attachTerminal() {
         val (cols, rows) = terminalSize ?: return
         terminal.evaluateJavascript("term.reset()", null) // the Mac replays the recent output

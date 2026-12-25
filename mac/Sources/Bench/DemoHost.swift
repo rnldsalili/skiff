@@ -1,9 +1,7 @@
 import AppKit
 import SkiffCore
 
-/// `Bench host <url> <setup secret> <folder>`: the real host with two made-up displays, a test tone, and its own clipboard and Downloads folder.
-/// Clicks and typing never reach this Mac, but opening the terminal starts a real shell on it.
-/// It prints a new pairing code whenever the last one is used up. Commands on stdin: disconnect, off, on, approve, remove (every other device), clip <text>.
+/// Usage: Bench host <url> <setup secret> <folder>. Clicks and typing never reach this Mac, but its terminal is a real shell here.
 func runDemoHost(url: String, setup: String, folder: URL) -> Never {
   let displays = [
     Display(id: 1, name: "Built-in Display", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), scale: 2),

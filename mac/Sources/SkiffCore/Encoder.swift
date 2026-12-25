@@ -60,7 +60,7 @@ public final class LowLatencyEncoder: NSObject, RTCVideoEncoder {
       session, imageBuffer: pixels, presentationTimeStamp: CMTime(value: frame.timeStampNs, timescale: 1_000_000_000),
       duration: .invalid, frameProperties: options as CFDictionary, infoFlagsOut: nil
     ) { [callback, pacer, width, height] status, _, sample in
-      guard status == noErr, let sample, let (data, isKey) = annexB(sample) else { return } // the encoder skipped it
+      guard status == noErr, let sample, let (data, isKey) = annexB(sample) else { return }
       pacer.sent(bytes: data.count, isKey: isKey, now: nowMs())
       let image = RTCEncodedImage()
       image.buffer = data
@@ -89,7 +89,6 @@ public final class LowLatencyEncoder: NSObject, RTCVideoEncoder {
   }
 }
 
-/// Set TRACE=1 to print every message and frame.
 let trace = ProcessInfo.processInfo.environment["TRACE"] != nil
 
 /// VideoToolbox writes length-prefixed units; WebRTC wants start codes, with the parameter sets before each key frame.

@@ -3,7 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// Only publish.sh sets these. Without them this is a personal build: no sign-in, no updates, and this computer's debug key.
 fun env(name: String) = System.getenv(name).orEmpty()
 val isPublished = env("SKIFF_SERVER").isNotEmpty()
 
@@ -12,7 +11,7 @@ android {
     compileSdk = 37
     defaultConfig {
         applicationId = "app.skiff"
-        minSdk = 30 // Android 11: first version with low-latency decoding
+        minSdk = 30 // Android 11 is the first with low-latency decoding
         targetSdk = 36
         versionCode = env("SKIFF_BUILD").toIntOrNull() ?: 1
         versionName = env("SKIFF_VERSION").ifEmpty { "1.0" }
@@ -39,7 +38,7 @@ android {
         }
     }
     buildFeatures { compose = true; buildConfig = true }
-    packaging { jniLibs.useLegacyPackaging = true; dex.useLegacyPackaging = true } // compressed, which takes 8 of the 17 MB off every download
+    packaging { jniLibs.useLegacyPackaging = true; dex.useLegacyPackaging = true } // compressed, which saves 8 of 17 MB per download
     lint { disable += "InvalidFragmentVersionForActivityResult" } // the code scanner brings an old Fragment library, and this app has no fragments
 }
 
@@ -48,7 +47,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("io.github.webrtc-sdk:android:150.7871.10")
-    implementation("com.squareup.okhttp3:okhttp:4.12.0") // Android has no WebSocket of its own
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

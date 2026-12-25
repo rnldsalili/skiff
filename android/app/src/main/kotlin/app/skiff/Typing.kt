@@ -11,7 +11,6 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 
-/** Invisible view that receives the phone's keyboard, including suggestions, swiping and attached keyboards. */
 @SuppressLint("ViewConstructor")
 class Typing(context: Context, private val onText: (String) -> Unit, private val onKey: (String, List<String>) -> Unit) : View(context) {
     init { isFocusable = true; isFocusableInTouchMode = true }
@@ -77,7 +76,6 @@ class Typing(context: Context, private val onText: (String) -> Unit, private val
             if (state and KeyEvent.META_SHIFT_ON != 0) add("shift")
         }
 
-        /** How many characters to delete, then what to type, to turn one text into the other. */
         fun edit(old: String, new: String): Pair<Int, String> {
             var same = old.commonPrefixWith(new).length
             if (same > 0 && old.getOrNull(same - 1)?.isHighSurrogate() == true) same--
