@@ -337,9 +337,11 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         then(key ?: return leave("Skiff no longer knows your other devices. Pair this $here again."))
     }
 
-    /** Leaving Skiff also cancels the question, a moment before [onStop]. The next start then asks again. */
-    private fun refuse(reason: String) {
-        if (!isAway) note = reason else main.postDelayed({ if (isAway && isStarted) end(reason, isDone = false) }, 1000)
+    private fun refuse(reason: String) { if (isAway) endIfHere(reason) else note = reason }
+
+    /** Leaving Skiff also cancels the question, up to seconds before [onStop], which ends this. The next start then asks again. */
+    private fun endIfHere(reason: String) {
+        main.postDelayed({ if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) { if (isAway) end(reason, isDone = false) } else endIfHere(reason) }, 1000)
     }
 
     private fun unlock(then: () -> Unit) {
