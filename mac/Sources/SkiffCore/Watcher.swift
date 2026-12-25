@@ -170,7 +170,7 @@ final class Watcher {
 
   private static func name(_ app: String) -> String { ["claude-code": "Claude", "claude": "Claude", "codex": "Codex"][app] ?? app }
 
-  private static func path(of process: pid_t) -> String? {
+  static func path(of process: pid_t) -> String? {
     var info = proc_vnodepathinfo()
     let size = Int32(MemoryLayout.size(ofValue: info))
     guard proc_pidinfo(process, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }

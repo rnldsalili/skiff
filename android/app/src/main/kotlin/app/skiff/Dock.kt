@@ -57,6 +57,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,8 +112,8 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
         AndroidView({ session.screen }, Modifier.fillMaxSize().graphicsLayer().then(if (session.hasPicture && !session.inTerminal) Modifier.systemGestureExclusion() else Modifier))
         AndroidView({ session.typing }, Modifier.size(1.dp))
         if (session.inTerminal) {
-            AndroidView({ session.terminal }, Modifier.fillMaxSize().background(TERMINAL).windowInsetsPadding(WindowInsets.displayCutout).then(aboveDock)
-                .padding(top = if (hasTabs) TABS else 0.dp).padding(horizontal = 6.dp))
+            key(session.terminal) { AndroidView({ session.terminal }, Modifier.fillMaxSize().background(TERMINAL).windowInsetsPadding(WindowInsets.displayCutout).then(aboveDock)
+                .padding(top = if (hasTabs) TABS else 0.dp).padding(horizontal = 6.dp)) }
             if (hasTabs) Tabs(session, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)))
         }
         if (hasContent) {
@@ -142,6 +143,7 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
             }
         }
         FilesScreen(session.macFiles, mac, isConnected, session.note)
+        WebScreen(session.web, mac, isConnected, session.note)
         if (hasHints && session.hasPicture && !session.inTerminal) Hints(aboveDock) { hasHints = false; seen.edit().putBoolean("gestures", true).apply() }
     }
     if (hasMore) More(session, others, onSwitch, onPickFiles, onAlerts, { hasHints = true }) { hasMore = false }
@@ -367,6 +369,7 @@ private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> U
             Item(R.drawable.clip_get, "Get clipboard", "Puts what you copied on the Mac here", then(session::askForClipboard))
             Item(R.drawable.file, "Send files", "They go to the Downloads folder on the Mac", then(onPickFiles))
             if (session.macFiles.isAvailable) Item(R.drawable.folder, "Files on the Mac", "Open or save them here", then { session.typing.close(); session.macFiles.show() })
+            if (session.web.isAvailable) Item(R.drawable.globe, "Website on the Mac", "Opens an address such as localhost:5173 here", then { session.typing.close(); session.web.show() })
             Item(R.drawable.sound, if (session.hasSound) "Turn sound off" else "Turn sound on", if (session.hasSound) "Stops playing the Mac's sound here" else "Plays the Mac's sound here", then(session::toggleSound))
             if (session.alertKey != null) Item(R.drawable.bell, if (session.hasAlerts) "Turn alerts off" else "Turn alerts on", "For the terminal, when a long command ends or a program needs you", then(onAlerts))
             if (session.displays.size > 1) {
@@ -384,7 +387,7 @@ private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> U
 }
 
 @Composable
-private fun Title(text: String) = Text(text, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 2.dp).semantics { heading() }, color = DOCK_QUIET, style = MaterialTheme.typography.labelMedium)
+fun Title(text: String) = Text(text, Modifier.padding(start = 12.dp, top = 14.dp, bottom = 2.dp).semantics { heading() }, color = DOCK_QUIET, style = MaterialTheme.typography.labelMedium)
 
 @Composable
 private fun Item(icon: Int, title: String, detail: String, onClick: () -> Unit) = Row(

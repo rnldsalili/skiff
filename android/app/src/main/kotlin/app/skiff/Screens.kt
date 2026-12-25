@@ -21,10 +21,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,7 +37,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,8 +50,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
 
 /** Covers the Mac's screen and keeps touches from it. */
 @Composable
@@ -146,5 +157,72 @@ private fun Items(files: MacFiles, folder: MacFolder) {
             }
         }
         if (folder.next != null) item { Words("Loading more…", isWaiting = true) }
+    }
+}
+
+@Composable
+fun WebScreen(web: Web, mac: String, isConnected: Boolean, note: String?) {
+    if (!web.isOpen) return
+    BackHandler(onBack = web::back)
+    val page = web.page
+    Cover {
+        note?.let { Toast(it, isWaiting = false) }
+        if (page == null) return@Cover PortPicker(web, mac, isConnected)
+        Bar(web.address.removePrefix("http://").ifEmpty { "Opening…" }, null, web::back, web::hide) {
+            IconButton(web::reload) { Icon(painterResource(R.drawable.reload), "Load again", Modifier.size(24.dp), DOCK_TEXT) }
+        }
+        if (web.progress < 100) LinearProgressIndicator({ web.progress / 100f }, Modifier.fillMaxWidth(), color = HULL, trackColor = DOCK_EDGE)
+        web.wanted?.let { port ->
+            Column(Modifier.fillMaxWidth().background(DOCK_KEY).padding(horizontal = 18.dp, vertical = 10.dp)) {
+                Text("This page also wants port $port on $mac.", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyMedium)
+                Row {
+                    TextButton({ web.allow(port) }) { Text("Allow", color = SAIL) }
+                    TextButton({ web.refuse(port) }) { Text("Don't allow", color = SAIL) }
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            key(page) { AndroidView({ page }, Modifier.fillMaxSize()) }
+            web.problem?.let {
+                Column(Modifier.fillMaxSize().background(DOCK)) {
+                    Words(it)
+                    TextButton(web::reload, Modifier.padding(horizontal = 12.dp)) { Text("Try again", color = SAIL) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PortPicker(web: Web, mac: String, isConnected: Boolean) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val typed = WebAddress.parse(text)
+    val open = { typed?.let(web::visit) ?: Unit }
+    LaunchedEffect(isConnected) { while (isConnected) { web.look(); delay(3000) } }
+    Bar("Website on $mac", null, web::back, web::hide)
+    OutlinedTextField(
+        text, { text = it }, Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp), singleLine = true, label = { Text("Port or address, such as 5173") },
+        isError = text.isNotBlank() && typed == null, supportingText = if (text.isNotBlank() && typed == null) { { Text("Only addresses on the Mac itself work here, such as localhost:5173.") } } else null,
+        trailingIcon = { TextButton(open, enabled = typed != null) { Text("Open", color = if (typed != null) SAIL else DOCK_QUIET) } },
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go), keyboardActions = KeyboardActions(onGo = { open() }),
+    )
+    val ports = web.ports
+    when {
+        ports == null || !isConnected -> Words(if (isConnected) "Looking for websites…" else "Connecting to $mac…", isWaiting = true)
+        ports.isEmpty() -> Words("No program on $mac is waiting for visitors right now. Start your website there, for example in the terminal.")
+        else -> {
+            Title("Waiting for visitors now")
+            LazyColumn(Modifier.fillMaxWidth()) {
+                items(ports) { port ->
+                    Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { web.visit(WebAddress(port.port)) }.heightIn(min = 52.dp).padding(horizontal = 18.dp, vertical = 8.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+                        Icon(painterResource(R.drawable.globe), null, Modifier.size(24.dp), DOCK_TEXT)
+                        Column {
+                            Text("localhost:${port.port}", style = MaterialTheme.typography.bodyMedium)
+                            Text(listOfNotNull(port.program, port.folder).joinToString(" · "), color = DOCK_QUIET, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
+            }
+        }
     }
 }

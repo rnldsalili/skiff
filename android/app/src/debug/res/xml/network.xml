@@ -1,0 +1,4 @@
+<network-security-config>
+    <!-- Debug builds may talk to a Worker running on the computer. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

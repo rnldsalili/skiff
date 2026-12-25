@@ -1,7 +1,7 @@
 import AppKit
 import SkiffCore
 
-/// Usage: Bench control <code, or - if the folder already joined> <folder> <the demo host's folder> [hold]
+/// Usage: Bench control <code, or - if the folder already joined> <folder> <the demo host's folder> [hold [a port of the host to open here]]
 @MainActor func runControl(code: String, folder: URL, hostFolder: URL, hold: Bool) async -> Never {
   var failures = 0
   func check(_ name: String, within seconds: Double, _ isDone: () -> Bool) async {
@@ -75,6 +75,7 @@ import SkiffCore
   }
 
   await checkFiles(link, hostFolder: hostFolder, check)
+  await checkWeb(link, check)
 
   link.openTerminal(cols: 80, rows: 24)
   await check("opens a terminal") { !terminal.isEmpty }
@@ -99,6 +100,9 @@ import SkiffCore
   link.showMissionControl()
 
   if hold {
+    let site = CommandLine.arguments.last.flatMap(UInt16.init).map { Far(link, to: $0) }
+    try? await Task.sleep(for: .milliseconds(300))
+    if let site { print("the host’s website is at http://localhost:\(site.port)/") }
     print(failures == 0 ? "holding" : "holding after \(failures) failures")
     while true {
       try? await Task.sleep(for: .milliseconds(100))

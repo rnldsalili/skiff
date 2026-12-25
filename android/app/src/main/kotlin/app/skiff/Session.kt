@@ -15,7 +15,9 @@ import android.util.Base64
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -106,10 +108,12 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     private val main = Handler(Looper.getMainLooper())
     val screen = ScreenView(context) { channel, message -> link.send(channel, message) }
     val typing = Typing(context, ::text, ::key)
-    val terminal by lazy { terminalPage(context) }
+    private var page by mutableStateOf<WebView?>(null)
+    val terminal get() = page ?: terminalPage(context).also { page = it }
     val macFiles = MacFiles(context, mac, { link }) { note = it }
-    /** While this covers the screen, typing isn't for the Mac. */
-    val isCovered get() = macFiles.isOpen
+    val web = Web(context, mac, { link }) { note = it }
+    /** While these cover the screen, typing is for them. */
+    val isCovered get() = macFiles.isOpen || web.isOpen
     private val link: Link = Link(context, fleet, mac.id, key, take, screen.surface, this)
 
     /** [isDone] means that the user is done, rather than only away for a moment. */
@@ -119,10 +123,11 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         if (hasSound) hush()
         sender?.cancel()
         macFiles.close(isDone)
+        web.close()
         fun release() {
             link.close()
             screen.release()
-            if (terminalSize != null) terminal.destroy()
+            page?.destroy()
         }
         if (isDone && link.send("control", JSONObject().put("t", "bye").put("s", "closed"))) main.postDelayed(::release, 250) // or it would never leave
         else release()
@@ -133,7 +138,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         this.status = status
         wantsClipboard = false
         watch()
-        if (status != Link.Status.Connected) { sender?.lost(); macFiles.lost(); return }
+        if (status != Link.Status.Connected) { sender?.lost(); macFiles.lost(); web.lost(); return }
         if (note == LIMITED) note = null
         knowsShells = false
         if (inTerminal) attachTerminal()
@@ -155,7 +160,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             "note" -> { note = message.optString("s"); wantsClipboard = false }
             "clip" -> if (wantsClipboard) { wantsClipboard = false; keep(message.optString("s"), message.optBoolean("on")) }
             "terminals" -> list(message.optJSONArray("d").objects().map { Shell(it.getInt("n"), it.optString("s"), it.optString("b").ifEmpty { null }, it.optBoolean("on")) })
-            "can" -> message.optJSONArray("m")?.let { can -> for (n in 0 until can.length()) when (can.optString(n)) { "browse" -> macFiles.connected() } }
+            "can" -> message.optJSONArray("m")?.let { can -> for (n in 0 until can.length()) when (can.optString(n)) { "browse" -> macFiles.connected(); "web" -> web.connected() } }
             "alerts" -> {
                 alertKey = message.optString("s")
                 if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
@@ -386,8 +391,17 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT) // otherwise the page thinks it has no height
         isFocusable = false // typing goes to our own keyboard view
         setBackgroundColor(TERMINAL.toArgb())
+        webViewClient = object : WebViewClient() {
+            // All web views share a process, so a website that is too much for it takes the terminal along.
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (page === view) { page = null; terminalSize = null }
+                main.post(view::destroy)
+                return true
+            }
+        }
         addJavascriptInterface(
             object {
+                @JavascriptInterface fun visit(address: String) { post { if (web.isAvailable) WebAddress.parse(address)?.let { typing.close(); web.visit(it) } } }
                 @JavascriptInterface fun ready(cols: Int, rows: Int) { post { terminalSize = cols to rows; if (inTerminal) attachTerminal() } }
                 @JavascriptInterface fun write(text: String, request: Int) { if (request == this@Session.request) type(text.toByteArray()) }
                 @JavascriptInterface fun resize(cols: Int, rows: Int) {

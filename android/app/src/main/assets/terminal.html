@@ -32,6 +32,21 @@
   addEventListener("resize", () => fit.fit());
   // base64, because raw bytes may split a character in two
   function put(data) { term.write(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))); }
+  // Only an app that can open the Mac's own websites has `visit`.
+  if (skiff.visit) document.getElementById("screen").addEventListener("click", (tap) => {
+    const box = term.element.querySelector(".xterm-screen").getBoundingClientRect(), all = term.buffer.active;
+    const column = Math.floor((tap.clientX - box.left) / box.width * term.cols), row = all.viewportY + Math.floor((tap.clientY - box.top) / box.height * term.rows);
+    let first = row, text = "";
+    while (first > 0 && all.getLine(first)?.isWrapped) first--;
+    for (let n = first; n === first || all.getLine(n)?.isWrapped; n++) {
+      for (let x = 0; x < term.cols; x++) { const letter = all.getLine(n)?.getCell(x)?.getChars() ?? ""; text += letter.length === 1 ? letter : " "; } // one for each cell
+    }
+    const at = (row - first) * term.cols + column;
+    for (const found of text.matchAll(/(?<![\w.\-])(?:https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\])(?::\d{1,5})?|(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1?\]):\d{1,5})(?![\w:\-]|\.\w)(?:[\/?#][^\s"'<>`]*)?/gi)) {
+      const address = found[0].replace(/[.,;:!?)\]}*]+$/, "");
+      if (at >= found.index && at < found.index + address.length) return skiff.visit(address);
+    }
+  });
   fit.fit();
   skiff.ready(term.cols, term.rows);
 </script>

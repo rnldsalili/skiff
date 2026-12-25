@@ -3,7 +3,7 @@ import WebRTC
 
 /// A channel that the other device opened, after this Mac said that it `can`.
 final class Pipe: NSObject, RTCDataChannelDelegate {
-  static let labels = ["browse"]
+  static let labels = ["browse", "web"]
   var onClosed: () -> Void = {}
   private let channel: RTCDataChannel, take: (_ data: Data, _ isBinary: Bool) -> Void, stop: () -> Void
 
@@ -15,6 +15,9 @@ final class Pipe: NSObject, RTCDataChannelDelegate {
     case "browse":
       let giver = FileGiver(home: home, terminal: terminal, flow: flow, send: send)
       (take, stop) = (giver.take, giver.close)
+    case "web":
+      let tunnel = Tunnel(flow: flow, send: send)
+      (take, stop) = (tunnel.take, tunnel.close)
     default: return nil
     }
     super.init()
