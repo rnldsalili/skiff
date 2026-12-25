@@ -74,6 +74,7 @@ struct Signal: Codable {
   @ObservationIgnored private var meeting: Meeting?
   @ObservationIgnored private var needs: Set<Need> = []
   @ObservationIgnored private var hasState = false
+  @ObservationIgnored private var wokeAt = -Double.infinity
   @ObservationIgnored private var invite: PairingCode?
   @ObservationIgnored private var joining: Set<String> = []
   @ObservationIgnored private var links: [CheckedContinuation<String?, Never>] = []
@@ -300,7 +301,12 @@ struct Signal: Codable {
 
   /// The old line may be dead without knowing it.
   func reconnect() { hasState = false; meeting?.reconnectNow() }
-  public func woke() { if meeting != nil { reconnect() } }
+  /// Two sources tell, and a second new line would only cut off what already came over the first.
+  public func woke() {
+    guard meeting != nil, nowMs() - wokeAt > 5000 else { return }
+    wokeAt = nowMs()
+    reconnect()
+  }
 
   private func went(_ online: Bool) {
     guard meeting != nil, isOnline != online else { return }
@@ -323,6 +329,13 @@ struct Signal: Codable {
       let signature = try membership.key.sign("skiff2|signal|\(membership.group)|\(self.id)|\(id)|\(body)")
       send(Frame(k: "to", to: id, body: body, sig: signature, call: isCall ? true : nil))
     } catch { NSLog("Skiff: could not sign: \(error)") }
+  }
+
+  func seal(_ card: String) -> String? { membership.flatMap { try? $0.key.sign(RescueCard.text($0.group, card)) } }
+
+  func isSealed(_ card: String, _ signature: String, by id: String) -> Bool {
+    guard let membership, let key = membership.trust.key(of: id) else { return false }
+    return DeviceKey.isSigned(RescueCard.text(membership.group, card), signature, by: key)
   }
 
   private func received(_ text: String) {

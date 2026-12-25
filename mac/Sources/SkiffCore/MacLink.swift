@@ -23,6 +23,10 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public var onTerminals: ([Shell]) -> Void = { _ in }
   /// Which terminal the following output belongs to, before and after its old output, and which request this answers.
   public var onTerminalShown: (_ id: Int, _ isLive: Bool, _ request: Int?) -> Void = { _, _, _ in }
+  /// What another Mac needs to wake or unlock the connected one.
+  public var onCard: (_ card: String, _ signature: String) -> Void = { _, _ in }
+  /// How it went, in one word.
+  public var onErrand: (String) -> Void = { _ in }
   /// False if the other Mac's Skiff is too old for several.
   public private(set) var knowsTerminals = false
   /// Called on a background thread.
@@ -32,7 +36,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   /// With the low two bits of the request it answers.
   public var onFrame: (CVPixelBuffer, Int) -> Void = { _, _ in }
 
-  private let fleet: Fleet, mac: String
+  private let fleet: Fleet, mac: String, isErrand: Bool
   private let factory: RTCPeerConnectionFactory
   private var ice: [RTCIceServer] = [], isLimited = false
   private var peer: RTCPeerConnection?, channels: [String: RTCDataChannel] = [:], track: RTCVideoTrack?
@@ -46,8 +50,9 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   private var roundTrip = 0.0, lastPong = 0.0, lastBytes = 0.0, lastBytesAt = 0.0
   private static let noConstraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 
-  public init(fleet: Fleet, mac: String) {
-    (self.fleet, self.mac) = (fleet, mac)
+  /// An errand only asks this Mac to do something for another one.
+  public init(fleet: Fleet, mac: String, isErrand: Bool = false) {
+    (self.fleet, self.mac, self.isErrand) = (fleet, mac, isErrand)
     _ = webRTCSettings
     factory = RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: RTCVideoDecoderFactoryH264())
     super.init()
@@ -115,6 +120,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public func choose(display: Int) { send(Message(t: "display", n: display)) }
   public func leaveAlone(for seconds: Int) { toTerminal(Message(t: "away", n: seconds, on: true)) }
   public func comeBack() { toTerminal(Message(t: "away", on: false)) }
+  public func wake(_ card: String, _ signature: String) { send(Message(t: "wake", b: signature, s: card)) }
+  public func unlock(_ card: String, _ signature: String, password: String) { send(Message(t: "unlock", b: signature, s: card, m: [password])) }
   public func showMissionControl() { send(Message(t: "do", s: "mission")) }
   public func lock() { send(Message(t: "do", s: "lock")) }
   public func hear(_ isOn: Bool) { send(Message(t: "sound", on: isOn)) }
@@ -241,7 +248,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     guard !isOpen else { return }
     isOpen = true
     lastPong = nowMs()
-    send(Message(t: "ready"))
+    send(Message(t: isErrand ? "errand" : "ready"))
     onStatus(.connected)
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.measure() }
     timer?.fire()
@@ -278,6 +285,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
       knowsTerminals = true
       onTerminals((m.d ?? []).map { Shell(id: $0.n, folder: $0.s, command: $0.b, needsUser: $0.on == true) })
     case "clip": if awaitsClipboard, let text = m.s { awaitsClipboard = false; onClipboard(text, m.on == true) }
+    case "card": onCard(m.s ?? "", m.b ?? "")
+    case "errand": onErrand(m.s ?? "")
     case "note": onNote(m.s ?? "")
     case "bye": goodbye(m.s)
     default: break

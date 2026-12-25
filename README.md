@@ -116,6 +116,17 @@ To add a device, you need a code from one you already use. Each code works once,
 
 **Lost a phone or Mac?** Remove it under **My devices** on any other device. That ends its connection right away and locks it out for good. Any passkeys added from it stop working too. Then check the list for devices you don't recognize and remove those as well: whoever had the lost one may have added them, and they keep their access.
 
+### Wake or unlock a Mac through another one
+
+If a Mac is asleep, another Mac on the same network that is awake can help. Both need **Allow This Mac to Be Controlled**, and your phone or tablet must have been connected to each of them once with this version of Skiff. This works from Android only.
+
+**Wake it:** under **My devices**, tap **Wake** next to the sleeping Mac. Skiff then connects as soon as it answers. This only works if **Wake for network access** is on in that Mac's System Settings (under **Energy**, or **Battery > Options** on a laptop) and it is plugged in. It can't work if the Mac is shut down or is a laptop with its lid closed. A cable is more reliable than Wi-Fi.
+
+**Unlock it after a restart:** open the menu next to the Mac and choose **Unlock after a restart**, then enter the password of that Mac's user. This needs a Mac with Apple silicon, macOS 26 or later, FileVault, and **Remote Login** turned on under **System Settings > General > Sharing**. Remote Login must have been used once, for example with `ssh localhost` in Terminal, and Skiff must have connected after that.
+
+- This only unlocks the disk. Skiff can't connect until someone has logged in on that Mac, for example with Screen Sharing from the other one.
+- The password goes encrypted to the Mac that helps, which hands it on over SSH. It only does that if the other Mac proves with its known key that it's the right one, and says that it is locked. Skiff never saves the password.
+
 ## Privacy
 
 Your screen, clicks, typing, terminal, copied text, sound and files are encrypted between your two devices. Cloudflare can't read them, even when they pass through its relay.
@@ -128,8 +139,8 @@ Every device has its own key, and each Mac keeps its own list of the devices it 
 
 ## Limits
 
-- **The Mac must be awake.** While **Allow This Mac to Be Controlled** is on, Skiff keeps the Mac awake if it is plugged in or a device is connected. On battery with no device connected, it can fall asleep. Closing the lid may put it to sleep at any time.
-- **After a restart, someone must unlock the Mac in person.** FileVault, the Mac's disk encryption, keeps macOS locked until then.
+- **The Mac must be awake.** While **Allow This Mac to Be Controlled** is on, Skiff keeps the Mac awake if it is plugged in or a device is connected. On battery with no device connected, it can fall asleep. Closing the lid may put it to sleep at any time. [Another Mac may be able to wake it.](#wake-or-unlock-a-mac-through-another-one)
+- **After a restart, someone must log in on the Mac** before Skiff can connect. FileVault, the Mac's disk encryption, keeps macOS locked until then. Another Mac can [unlock the disk](#wake-or-unlock-a-mac-through-another-one) from afar, but not log in.
 - **Only one device can control a Mac at a time.**
 - **Files only go to the Mac**, one after another. On Android, if you leave the app for longer than Skiff stays connected, the remaining files wait until you come back.
 - **You can have up to 20 devices** in an account.

@@ -10,11 +10,13 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
 
   let id: String, controller: Fleet.Device
   private(set) var isConnected = false
+  /// The other device only wants something done for another Mac, so nothing here is shown or controlled.
+  private(set) var isErrand = false
   var onConnected: () -> Void = {}
   var onEnd: (End, _ wasConnected: Bool) -> Void = { _, _ in }
 
   private let signal: (Signal) -> Void
-  private let terminals: Terminals, alerts: Alerts, desk: Desk
+  private let terminals: Terminals, alerts: Alerts, rescue: Rescue, desk: Desk
   private let pacer = Pacer(), input = Input(), files: FileReceiver
   private let work = DispatchQueue(label: "app.skiff.input", qos: .userInteractive)
   private let factory: RTCPeerConnectionFactory
@@ -30,8 +32,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private var isListening = false // only on the work queue
   private static let noConstraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 
-  init(id: String, controller: Fleet.Device, ice: [RTCIceServer], terminals: Terminals, alerts: Alerts, desk: Desk, signal: @escaping (Signal) -> Void) {
-    (self.id, self.controller, self.terminals, self.alerts, self.desk, self.signal) = (id, controller, terminals, alerts, desk, signal)
+  init(id: String, controller: Fleet.Device, ice: [RTCIceServer], terminals: Terminals, alerts: Alerts, rescue: Rescue, desk: Desk, signal: @escaping (Signal) -> Void) {
+    (self.id, self.controller, self.terminals, self.alerts, self.rescue, self.desk, self.signal) = (id, controller, terminals, alerts, rescue, desk, signal)
     factory = RTCPeerConnectionFactory(encoderFactory: EncoderFactory(pacer: pacer), decoderFactory: nil)
     let source = factory.videoSource(forScreenCast: true)
     feed = ScreenFeed(output: source, pacer: pacer)
@@ -107,9 +109,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   }
 
   /// Runs on the first message, which the other device sends once it is listening, so nothing works before this Mac shows who is connected.
-  private func opened() {
+  private func opened(isErrand: Bool) {
     guard !isClosed, !isConnected else { return }
-    isConnected = true
+    (isConnected, self.isErrand) = (true, isErrand)
+    if isErrand { return onConnected() }
     uplink.opened()
     keepDisplayAwake()
     if desk.demo == nil {
@@ -121,6 +124,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     } else { choose(nil) }
     say(Message(t: "alerts", s: alerts.key, on: alerts.reaches(controller.id)))
     say(Message(t: "can", m: ["away"]))
+    rescue.card(for: controller.id) { [weak self] in self?.say(Message(t: "card", b: $1, s: $0)) }
     terminals.listen { [weak self] in self?.say(Message(t: "terminals", d: $0)) }
     onConnected()
   }
@@ -218,6 +222,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       feed.setHidden(isAway)
       if isAway { line.leave(); input.releaseAll() }
       DispatchQueue.main.async { [weak self] in self?.leaveAlone(for: isAway ? m.n ?? 0 : nil) }
+    case "wake", "unlock":
+      DispatchQueue.main.async { [weak self, rescue, controller] in rescue.serve(m, for: controller.id) { self?.say($0) } }
     case "type": if let number = m.n { line.type(in: number) }
     case "close": if let number = m.n { terminals.close(number) }
     case "resize": line.resize(cols: cells(m.w, 80), rows: cells(m.h, 24))
@@ -239,13 +245,18 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   func dataChannel(_ channel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) {
     work.async { [weak self] in
       guard let self else { return }
-      if !isListening { DispatchQueue.main.sync { self.opened(); self.isListening = self.isConnected } }
+      let message = buffer.isBinary ? nil : try? JSONDecoder().decode(Message.self, from: buffer.data)
+      if !isListening { DispatchQueue.main.sync { self.opened(isErrand: message?.t == "errand"); self.isListening = self.isConnected } }
       guard isListening else { return }
       heard.withLock { $0 = Date() }
+      if isErrand {
+        if let message, ["ping", "wake", "unlock", "bye"].contains(message.t) { handle(message) }
+        return
+      }
       if channel.label == "terminal", buffer.isBinary { return line.write(buffer.data) }
       if channel.label == "files" { return files.take(buffer.data, isBinary: buffer.isBinary) }
-      guard let message = try? JSONDecoder().decode(Message.self, from: buffer.data) else { return }
-      if trace { print("  got", String(decoding: buffer.data, as: UTF8.self)) }
+      guard let message else { return }
+      if trace, message.t != "unlock" { print("  got", String(decoding: buffer.data, as: UTF8.self)) }
       handle(message, isNamed: channel.label == "terminal")
     }
   }

@@ -75,6 +75,7 @@ public struct Desk {
   public var lock: () -> Void = { DispatchQueue.global().async { Input().key("q", modifiers: ["cmd", "ctrl"]) } }
   public var mission: () -> Void = { NSWorkspace.shared.open(URL(filePath: "/System/Applications/Mission Control.app")) }
   public var demo: Demo?
+  public var neighborhood = Neighborhood()
   public init() {}
 }
 
@@ -90,7 +91,8 @@ public final class SkiffHost {
   private let fleet: Fleet
   private let terminals = Terminals(first: .random(in: 1...1_000_000) * 1000), alerts: Alerts
   private var session: Session?
-  private var awake: Assertion?
+  private var awake: Assertion?, sleepWatch: SleepWatch?
+  private lazy var rescue = Rescue(fleet: fleet, place: desk.neighborhood)
   private var lockLater: DispatchWorkItem?
   public private(set) var isAllowed = false
 
@@ -112,6 +114,7 @@ public final class SkiffHost {
     guard !isAllowed else { return }
     isAllowed = true
     awake = Assertion(kIOPMAssertionTypePreventSystemSleep) // only holds on mains power
+    sleepWatch = SleepWatch { [weak self] in self?.woke() }
     fleet.need(.control, true)
     report()
   }
@@ -121,9 +124,17 @@ public final class SkiffHost {
     isAllowed = false
     session?.end(.off)
     lockLater?.cancel()
-    awake = nil
+    (awake, sleepWatch) = (nil, nil)
     fleet.need(.control, false)
     report()
+  }
+
+  /// A Mac that was woken over the network falls asleep again within seconds, so this leaves the other device time to connect.
+  private func woke() {
+    fleet.woke()
+    guard SleepWatch.isOnMains else { return }
+    let staying = Assertion(kIOPMAssertNetworkClientActive)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 120) { withExtendedLifetime(staying) {} }
   }
 
   public func disconnect() { session?.end(.ended) }
@@ -150,12 +161,12 @@ public final class SkiffHost {
       if signal.take != true { return refuse(.busy) }
       session.end(.taken)
     } else { session?.end(.lost) }
-    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminals: terminals, alerts: alerts, desk: desk) { [fleet] signal in
+    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminals: terminals, alerts: alerts, rescue: rescue, desk: desk) { [fleet] signal in
       if Thread.isMainThread { fleet.signal(signal, to: device.id) } else { DispatchQueue.main.async { fleet.signal(signal, to: device.id) } }
     }
     new.onConnected = { [weak self, weak new] in
       guard let self, let new, session === new else { return }
-      lockLater?.cancel()
+      if !new.isErrand { lockLater?.cancel() }
       fleet.busy = device.id
       onConnected(device.name)
       report()
@@ -164,7 +175,7 @@ public final class SkiffHost {
       guard let self, session === new else { return }
       session = nil
       fleet.busy = ""
-      if wasConnected { lockIfWanted(after: why) }
+      if wasConnected, new?.isErrand == false { lockIfWanted(after: why) }
       report()
     }
     session = new

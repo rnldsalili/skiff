@@ -7,7 +7,7 @@ func runDemoHost(url: String, setup: String, folder: URL) -> Never {
     Display(id: 1, name: "Built-in Display", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), scale: 2),
     Display(id: 2, name: "Studio Display", frame: CGRect(x: 1512, y: -200, width: 1280, height: 720), scale: 2),
   ]
-  let queue = DispatchQueue(label: "demo")
+  let queue = DispatchQueue(label: "demo"), environment = ProcessInfo.processInfo.environment
   var shown = displays[0], show: ((CVPixelBuffer, Double, [CGRect]?) -> Void)?
   var typed = "", log = "waiting for input", pointer = CGPoint.zero, scrolled = 0.0
   func draw() {
@@ -52,6 +52,8 @@ func runDemoHost(url: String, setup: String, folder: URL) -> Never {
   host.desk.downloads = folder.appending(path: "Downloads")
   host.desk.lock = { print("lock") }
   host.desk.mission = { print("mission") }
+  // SSH=<port> and SSH_KEY=<public key file> say where a stand-in for a locked Mac listens on this one.
+  if let port = environment["SSH"].flatMap(Int.init), let key = environment["SSH_KEY"].flatMap({ try? String(contentsOfFile: $0, encoding: .utf8) }) { host.desk.neighborhood = loopback(ssh: (port, key), wake: 40_009) }
   host.locksAfterwards = true
   host.patience = 5
   host.onState = { print("state", $0) }

@@ -10,7 +10,7 @@ final class Terminal {
   private let queue = DispatchQueue(label: "app.skiff.terminal")
   private let writing = DispatchQueue(label: "app.skiff.typing") // a shell that waits for us to read takes no input, so this must not hold up reading
   private var master: Int32 = -1, shell: pid_t = 0, reader: DispatchSourceRead?, isClosed = false
-  private static let launching = NSLock() // or a shell started at the same moment would inherit this one's terminal and keep it open
+  static let launching = NSLock() // or a shell started at the same moment would inherit this one's terminal and keep it open
   private var recent = Data(), isAnswering = false
   private var send: ((Data) -> Void)?
   private var missed: (alert: Alert, at: Date)?

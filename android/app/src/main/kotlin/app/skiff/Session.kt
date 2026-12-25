@@ -100,6 +100,8 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     var isAway by mutableStateOf(false); private set
     /** The connection had ended while the user was in another app. */
     var isBack = false
+    /** What another Mac needs to wake or unlock this one. */
+    var onCard: (RescueCard) -> Unit = {}
     var hasAlerts by mutableStateOf(Alerts.isOn(context, mac.id)); private set
     private var isTurningAlertsOn = false
     private var picked: Long? = null
@@ -166,6 +168,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
                 canStay = message.optJSONArray("m")?.strings().orEmpty().contains("away")
                 if (canStay && isBack && Stay.isNews(context)) note = "Skiff can stay connected while you use other apps. Turn that on under More."
             }
+            "card" -> onCard(RescueCard(message.optString("s"), message.optString("b")))
             "alerts" -> {
                 alertKey = message.optString("s")
                 if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
@@ -387,6 +390,8 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         watch()
         if (inTerminal) attachTerminal() else toTerminal("terminal") { put("on", false) } // the last one may have been closed meanwhile
     }
+
+    fun hurry() = link.hurry()
 
     fun showTerminal(on: Boolean, number: Int? = null) {
         inTerminal = on

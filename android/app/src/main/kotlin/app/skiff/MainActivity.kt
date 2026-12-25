@@ -63,6 +63,7 @@ import java.util.Base64
 class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private val vault by lazy { Vault(this) }
     private val me by lazy { Membership(this) }
+    private val rescue by lazy { Rescue(this) }
     private val updates by lazy { Updates(applicationContext) { note = it } }
     private val main = Handler(Looper.getMainLooper())
     private var fleet by mutableStateOf<Fleet?>(null)
@@ -78,6 +79,8 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private var isUnlocking = false
     private var isStarted = false
     private var isAway by mutableStateOf(false) // the session goes on, but nobody may see or use it before Skiff knows who came back
+    private var errand by mutableStateOf<Errand?>(null)
+    private var locked by mutableStateOf<Device?>(null)
     private var alerted: AlertPlace? = null // where the tapped alert came from
     private val isPublished = BuildConfig.SERVER.isNotEmpty()
     private val files = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) deliver(Shared(it, null, isAgreed = true)) }
@@ -154,6 +157,8 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         isStarted = false
         main.removeCallbacksAndMessages(null)
         isUnlocking = false
+        locked = null
+        errand?.close(); errand = null
         if (isAway || stay()) return
         val open = session?.mac?.id
         end(isDone = false)
@@ -213,7 +218,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         if (key == null) return withKey { val place = alerted; connect(place?.mac ?: mac, take && place == null, it) }
         end()
         immersive(true)
-        session = Session(this, fleet, device, key, take, ::ended).also { it.note = note }
+        session = Session(this, fleet, device, key, take, ::ended).also { it.note = note; it.onCard = { card -> rescue.keep(device.id, card) } }
         alerted?.let { session?.showTerminal(true, it.terminal) }
         alerted = null
         if (take || shared?.isAgreed == true) sendShared()
@@ -274,7 +279,8 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     override fun onList() {
         val fleet = fleet ?: return
         Alerts.keepOnly(this, fleet.trusted)
-        if (session != null || isUnlocking) return
+        rescue.keepOnly(fleet.trusted)
+        if (session != null || errand != null || isUnlocking) return
         val ready = fleet.macs.filter { it.isReady && it.id in fleet.trusted }
         val new = alerted?.mac ?: paired ?: return
         paired = null
@@ -298,7 +304,10 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         isSigningIn = false
         approved = null
         shared = null
+        errand?.close(); errand = null
+        locked = null
         Alerts.keepOnly(this, emptySet())
+        rescue.keepOnly(emptySet())
         me.forget()
         vault.forget()
     }
@@ -432,6 +441,38 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     }
 
     override fun connect(device: Device) = connect(device.id, take = true)
+    override fun helper(device: Device) = fleet?.run { rescue.helper(device.id, macs, trusted) }
+    override fun canUnlock(device: Device) = rescue.card(device.id)?.canUnlock == true
+    override fun askToUnlock(device: Device) { locked = device }
+    override fun wake(device: Device) {
+        if (rescue.card(device.id)?.wakes == true) send(device, password = null)
+        else tell(Errand.NO_WAKE)
+    }
+
+    private fun tell(text: String) { session?.let { it.note = text } ?: run { note = text } }
+
+    private fun send(target: Device, password: String?) = withKey { key ->
+        val fleet = fleet ?: return@withKey
+        val card = rescue.card(target.id)
+        val helper = helper(target)
+        if (!isStarted || card == null) return@withKey
+        if (helper == null) return@withKey tell("No other Mac is online now that could help “${target.name}”.")
+        end()
+        errand?.close()
+        errand = Errand(this, fleet, helper, target, key, card, password, ::returned)
+    }
+
+    private fun returned(errand: Errand, word: String) {
+        if (errand !== this.errand) return
+        this.errand = null
+        val result = Errand.result(word, errand.target.name, errand.helper.name)
+        note = result
+        if (word != "sent") return
+        connect(errand.target.id, take = false, errand.key)
+        session?.note = result
+        session?.hurry()
+    }
+
     override fun approve(device: Device) = withKey {
         val isNew = fleet?.find(device.id) == null
         if (fleet?.approve(device.id, it) != true) note = UNREACHABLE else if (isNew) approved = device.name
@@ -458,11 +499,13 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         val session = session
         val fleet = fleet
         val invite = fleet?.invite
+        val errand = errand
         when {
+            errand != null -> OnErrand(errand) { errand.close(); this.errand = null }
             session != null -> key(session) { SessionScreen(
                 session, fleet?.macs.orEmpty().filter { it.id != session.mac.id && it.isReady && it.id in fleet!!.trusted },
                 onSwitch = { connect(it.id, take = true, session.key) }, onPickFiles = { files.launch("*/*") }, onAlerts = ::toggleAlerts, onStay = ::stayFor,
-                onClose = ::end,
+                onWake = if (helper(session.mac) != null) { { wake(session.mac) } } else null, onClose = ::end,
             ) }
             isPairing -> Sea("Pairing…", null, Boat.Sailing) {}
             isSigningIn -> SigningIn()
@@ -471,6 +514,9 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
             fleet.unchecked != null -> Checking(fleet, fleet.unchecked!!)
             invite != null -> Inviting(fleet, invite.code.toString())
             else -> Devices(fleet)
+        }
+        locked?.let { mac ->
+            helper(mac)?.let { AskForPassword(mac.name, rescue.card(mac.id)?.user.orEmpty(), it.name, { password -> locked = null; send(mac, password) }) { locked = null } }
         }
         shared?.let { if (session != null && !isAway) AskToSend(it, session.mac.name, ::sendShared) { shared = null } }
     }

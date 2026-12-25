@@ -91,7 +91,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onStay: (minutes: Int) -> Unit, onClose: () -> Unit) {
+fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onStay: (minutes: Int) -> Unit, onWake: (() -> Unit)?, onClose: () -> Unit) {
     var dockHeight by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(false) }
     val seen = LocalContext.current.getSharedPreferences("hints", 0)
@@ -126,9 +126,19 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
                 session.transfer?.let { Sending(it, mac, session::cancelTransfer) }
             }
         } else when (session.status) {
-            Link.Status.MacOffline -> Sea("Waiting for $mac", "It's asleep, offline or can't be controlled right now. This connects by itself when it's back.", Boat.Anchored) { SailButton("Cancel", onClick = onClose) }
+            Link.Status.MacOffline -> Sea("Waiting for $mac", session.note ?: "It's asleep, offline or can't be controlled right now. This connects by itself when it's back.", Boat.Anchored) {
+                SailButton("Cancel", onClick = onClose)
+                if (onWake != null) QuietButton("Wake it through another Mac", onWake)
+            }
             Link.Status.Connected -> Sea("Connected", session.note ?: "Waiting for the picture…", Boat.Sailing, aboveDock) {}
-            else -> Sea("Connecting to $mac", session.note, Boat.Sailing) { SailButton("Cancel", onClick = onClose) }
+            else -> {
+                var isSlow by remember { mutableStateOf(false) } // a Mac that just fell asleep still counts as online
+                LaunchedEffect(Unit) { delay(8000); isSlow = true }
+                Sea("Connecting to $mac", session.note, Boat.Sailing) {
+                    SailButton("Cancel", onClick = onClose)
+                    if (isSlow && onWake != null) QuietButton("Wake it through another Mac", onWake)
+                }
+            }
         }
         if (isConnected || hasContent) {
             Surface(

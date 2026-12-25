@@ -27,6 +27,7 @@ cat > $app/Contents/Info.plist <<PLIST
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>Skiff looks for the fastest way to your devices, and can wake or unlock another of your Macs nearby.</string>
 </dict></plist>
 PLIST
 if [[ -n "${SKIFF_SERVER:-}" ]]; then
