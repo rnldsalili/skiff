@@ -18,6 +18,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public var onDisplays: (_ shown: Int, _ all: [Shown]) -> Void = { _, _ in }
   public var onWindow: (CGRect) -> Void = { _ in }
   public var onNote: (String) -> Void = { _ in }
+  /// Whether the other Mac shows a display in the shape that was asked for. It says so first when it can.
+  public var onShape: (_ isOn: Bool) -> Void = { _ in }
   /// What the other Mac says about a finger's tap: where it landed ("hit"), or where text goes ("caret").
   public var onTouch: (_ kind: String, _ place: CGRect, _ isTapped: Bool) -> Void = { _, _, _ in }
   public var onClipboard: (_ text: String, _ isSecret: Bool) -> Void = { _, _ in }
@@ -125,6 +127,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     }
   }
   public func type(_ text: String) { send(Message(t: "text", s: text)) }
+  public func shape(_ size: CGSize?) { send(Message(t: "shape", w: size.map { Double($0.width) }, h: size.map { Double($0.height) }, on: size != nil)) }
   public func showMissionControl() { send(Message(t: "do", s: "mission")) }
   public func lock() { send(Message(t: "do", s: "lock")) }
   public func hear(_ isOn: Bool) { send(Message(t: "sound", on: isOn)) }
@@ -289,6 +292,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
       onTerminals((m.d ?? []).map { Shell(id: $0.n, folder: $0.s, command: $0.b, needsUser: $0.on == true) })
     case "clip": if awaitsClipboard, let text = m.s { awaitsClipboard = false; onClipboard(text, m.on == true) }
     case "note": onNote(m.s ?? "")
+    case "shape": onShape(m.on == true)
     case "hit", "caret": if let x = m.x, let y = m.y { onTouch(m.t, CGRect(x: x, y: y, width: m.w ?? 0, height: m.h ?? 0), m.on == true) }
     case "bye": goodbye(m.s)
     default: break

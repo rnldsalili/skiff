@@ -1,4 +1,4 @@
-// Usage: Bench <kbps> <round trip ms> <loss %> [builtin], or Bench host, control, devices or touch
+// Usage: Bench <kbps> <round trip ms> <loss %> [builtin], or Bench host, control, shape, devices or touch
 import AppKit
 import SkiffCore
 import WebRTC
@@ -7,8 +7,9 @@ setvbuf(stdout, nil, _IOLBF, 0)
 let arguments = CommandLine.arguments
 if arguments.count == 4, arguments[1] == "window" { runTestWindow(x: Double(arguments[2])!, y: Double(arguments[3])!) }
 if arguments.count == 2, arguments[1] == "touch" { runTouch() }
+if arguments.count > 3, arguments[1] == "shape" { await runShape(code: arguments[2], folder: URL(filePath: arguments[3])) }
 if arguments.count > 4 {
-  if arguments[1] == "host" { runDemoHost(url: arguments[2], setup: arguments[3], folder: URL(filePath: arguments[4])) }
+  if arguments[1] == "host" { runDemoHost(url: arguments[2], setup: arguments[3], folder: URL(filePath: arguments[4]), showsScreen: arguments.contains("screen")) }
   if arguments[1] == "devices" { await runDevices(url: arguments[2], setup: arguments[3], folder: URL(filePath: arguments[4])) }
   if arguments[1] == "control" { await runControl(code: arguments[2], folder: URL(filePath: arguments[3]), hostFolder: URL(filePath: arguments[4]), hold: arguments.contains("hold")) }
 }

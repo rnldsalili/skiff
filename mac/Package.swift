@@ -6,7 +6,8 @@ let package = Package(
   platforms: [.macOS(.v15)],
   dependencies: [.package(url: "https://github.com/stasel/WebRTC.git", exact: "159.0.0")],
   targets: [
-    .target(name: "SkiffCore", dependencies: ["WebRTC"]),
+    .target(name: "VirtualDisplay"),
+    .target(name: "SkiffCore", dependencies: ["WebRTC", "VirtualDisplay"]),
     .executableTarget(name: "Skiff", dependencies: ["SkiffCore"]),
     .executableTarget(name: "Bench", dependencies: ["SkiffCore"]),
     .testTarget(name: "SkiffCoreTests", dependencies: ["SkiffCore"]),

@@ -31,8 +31,9 @@ private final class DemoOutline: Outline {
   }
 }
 
-/// Usage: Bench host <url> <setup secret> <folder>. Clicks and typing never reach this Mac, but its terminal is a real shell here.
-func runDemoHost(url: String, setup: String, folder: URL) -> Never {
+/// Usage: Bench host <url> <setup secret> <folder> [screen]. Clicks and typing never reach this Mac, but its terminal is a real shell here.
+/// With `screen` it shows this Mac's real displays, and can really add one in the phone's shape.
+func runDemoHost(url: String, setup: String, folder: URL, showsScreen: Bool) -> Never {
   let displays = [
     Display(id: 1, name: "Built-in Display", frame: CGRect(x: 0, y: 0, width: 1512, height: 982), scale: 2),
     Display(id: 2, name: "Studio Display", frame: CGRect(x: 1512, y: -200, width: 1280, height: 720), scale: 2),
@@ -71,8 +72,14 @@ func runDemoHost(url: String, setup: String, folder: URL) -> Never {
   }
 
   let fleet = Fleet(folder: folder), host = SkiffHost(fleet: fleet)
-  host.desk.outline = outline
-  host.desk.demo = .init(displays: displays) { display, callback in queue.async { (shown, show) = (display, callback); draw() } }
+  var window: TestWindowProcess?
+  if showsScreen {
+    window = try? TestWindowProcess(x: 60, y: 60)
+    window?.tell("sink")
+    host.desk.frontApp = { window?.id }
+    print("window", window?.places()["window"] ?? .zero)
+  } else { host.desk.outline = outline }
+  if !showsScreen { host.desk.demo = .init(displays: displays) { display, callback in queue.async { (shown, show) = (display, callback); draw() } } }
   host.desk.post = { event in
     let copy = event.type, at = event.location, clicks = event.getIntegerValueField(.mouseEventClickState)
     let dy = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1), flags = event.flags.rawValue & 0x1e0000
@@ -108,6 +115,7 @@ func runDemoHost(url: String, setup: String, folder: URL) -> Never {
       DispatchQueue.main.async {
         switch line {
         case "disconnect": host.disconnect()
+        case "quit": host.willQuit(); exit(0)
         case "off": host.stop()
         case "on": host.start()
         case "approve": fleet.requests.forEach { fleet.approve($0.id) }

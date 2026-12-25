@@ -154,11 +154,7 @@ final class Input {
   @MainActor func fitWindow(aspect: Double, on display: Int, of app: pid_t? = NSWorkspace.shared.frontmostApplication?.processIdentifier) -> CGRect? {
     guard aspect.isFinite, aspect > 0.1, aspect < 10, let app, let main = NSScreen.screens.first,
       let screen = NSScreen.screens.first(where: { $0.displayID == display }) else { return nil }
-    let element = AXUIElementCreateApplication(app)
-    var value: CFTypeRef?
-    guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &value) == .success, let value else { return nil }
-    let window = value as! AXUIElement
-    guard let before = frame(of: window) else { return nil }
+    guard let window = focusedWindow(of: app), let before = frame(of: window) else { return nil }
     if let fitted, CFEqual(fitted.window, window) {
       self.fitted = nil
       setFrame(of: window, fitted.before)
@@ -170,22 +166,32 @@ final class Input {
     setFrame(of: window, CGRect(x: free.minX, y: main.frame.maxY - free.maxY, width: width, height: height))
     return frame(of: window)
   }
+}
 
-  private func frame(of window: AXUIElement) -> CGRect? {
-    var origin: CFTypeRef?, size: CFTypeRef?, rect = CGRect.zero
-    guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &origin) == .success,
-      AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success else { return nil }
-    AXValueGetValue(origin as! AXValue, .cgPoint, &rect.origin)
-    AXValueGetValue(size as! AXValue, .cgSize, &rect.size)
-    return rect
-  }
+func focusedWindow(of app: pid_t) -> AXUIElement? {
+  let element = AXUIElementCreateApplication(app)
+  AXUIElementSetMessagingTimeout(element, 1)
+  var value: CFTypeRef?
+  guard AXUIElementCopyAttributeValue(element, kAXFocusedWindowAttribute as CFString, &value) == .success, let value else { return nil }
+  let window = value as! AXUIElement
+  AXUIElementSetMessagingTimeout(window, 1)
+  return window
+}
 
-  private func setFrame(of window: AXUIElement, _ rect: CGRect) {
-    var (origin, size) = (rect.origin, rect.size)
-    // Size, place, size again: macOS limits the first size to what fits at the old place.
-    for (name, value) in [
-      (kAXSizeAttribute, AXValueCreate(.cgSize, &size)), (kAXPositionAttribute, AXValueCreate(.cgPoint, &origin)),
-      (kAXSizeAttribute, AXValueCreate(.cgSize, &size)),
-    ] { if let value { AXUIElementSetAttributeValue(window, name as CFString, value) } }
-  }
+func frame(of window: AXUIElement) -> CGRect? {
+  var origin: CFTypeRef?, size: CFTypeRef?, rect = CGRect.zero
+  guard AXUIElementCopyAttributeValue(window, kAXPositionAttribute as CFString, &origin) == .success,
+    AXUIElementCopyAttributeValue(window, kAXSizeAttribute as CFString, &size) == .success else { return nil }
+  AXValueGetValue(origin as! AXValue, .cgPoint, &rect.origin)
+  AXValueGetValue(size as! AXValue, .cgSize, &rect.size)
+  return rect
+}
+
+func setFrame(of window: AXUIElement, _ rect: CGRect) {
+  var (origin, size) = (rect.origin, rect.size)
+  // Size, place, size again: macOS limits the first size to what fits at the old place.
+  for (name, value) in [
+    (kAXSizeAttribute, AXValueCreate(.cgSize, &size)), (kAXPositionAttribute, AXValueCreate(.cgPoint, &origin)),
+    (kAXSizeAttribute, AXValueCreate(.cgSize, &size)),
+  ] { if let value { AXUIElementSetAttributeValue(window, name as CFString, value) } }
 }

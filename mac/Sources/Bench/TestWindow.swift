@@ -2,7 +2,7 @@ import AppKit
 import SkiffCore
 import WebKit
 
-/// What `Bench touch` looks at instead of the user's own windows: `Bench window <x> <y>`, told what to do on its input.
+/// What `Bench touch` and `Bench shape` look at instead of the user's own windows: `Bench window <x> <y>`, told what to do on its input.
 @MainActor final class TestWindow: NSObject, WKNavigationDelegate {
   private final class Drawing: NSView {
     override func draw(_ dirty: NSRect) { NSColor.white.setFill(); bounds.fill() }
@@ -64,6 +64,7 @@ import WebKit
     let words = line.split(separator: " ").map(String.init)
     switch words.first {
     case "where": report()
+    case "sink": window.level = .normal // macOS doesn't count a floating one as an ordinary window
     case "hang": Thread.sleep(forTimeInterval: 2)
     case "focus":
       if words[1] == "web" { window.makeFirstResponder(web); web.evaluateJavaScript("document.getElementById('\(words[2])').focus()") } else { window.makeFirstResponder(views[words[1]]) }

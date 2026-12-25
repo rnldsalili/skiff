@@ -39,6 +39,8 @@ import UserNotifications
     if !fleet.isMember { control() }
   }
 
+  func applicationWillTerminate(_ notification: Notification) { host.willQuit() }
+
   /// Opening Skiff again from the Finder is the only way in when the menu bar is too full to show the sailboat.
   func applicationShouldHandleReopen(_ app: NSApplication, hasVisibleWindows: Bool) -> Bool {
     if !hasVisibleWindows { control() }

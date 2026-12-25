@@ -24,7 +24,9 @@ class Camera {
     private var lastX = 0f
     private var lastY = 0f
     private val free get() = max(1f, height - covered)
-    val fit get() = min(width / macW, max(free, height * 0.75f) / macH)
+    /** Whether the Mac shows a display made for this screen, which then never shrinks for the keyboard. */
+    var fills = false
+    val fit get() = if (fills) width / macW else min(width / macW, max(free, height * 0.75f) / macH)
 
     fun setMac(w: Float, h: Float, pointerX: Float, pointerY: Float) {
         if (w == macW && h == macH) return // back after a dropped connection: keep the zoom and pointer
