@@ -101,7 +101,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     onEnd(why, wasConnected)
   }
 
-  /// Runs on the first message, so that nothing works before this Mac shows who is connected.
+  /// Runs on the first message, which the other device sends once it is listening, so nothing works before this Mac shows who is connected.
   private func opened() {
     guard !isClosed, !isConnected else { return }
     isConnected = true

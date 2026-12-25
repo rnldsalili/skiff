@@ -29,9 +29,11 @@
 ## Hard rules
 
 - **Never trust the Worker with access.** Each device decides for itself whom to trust, from signatures and from codes that people compare. The Worker never gets a private key or a pairing code's secret, and stores tokens only as hashes. Otherwise whoever runs or breaks into it could control people's Macs.
-- **Change the protocol on all sides at once.** `mac/`, `android/` and `worker/` build the same signed `skiff2|…` texts and messages, and their tests check the same values. Devices update at different times, so when old and new can't understand each other, raise the version in both apps and in the Worker.
+- **Change the protocol on all sides at once.** `mac/` and `android/` build the same signed `skiff2|…` texts and messages, and `worker/` checks some and passes on the rest. Devices update at different times, so when old and new can't understand each other, raise the version in both apps and in the Worker. That shuts out every device that hasn't updated, so don't raise it for additions that old ones can ignore.
+- **Never change how updates are signed or listed** (`skiff2|release|…`, `releases.json`) in a way that installed apps can't read. They check with their old code and would refuse every later update.
 - **Keep reading what is already saved.** `device.json` on the Mac, the saved preferences on Android and the Worker's tables hold the only copy of a device's place in its account. A device that can't read them has to be paired again.
-- **Existing accounts keep their old tables.** The Worker creates tables only where there are none, so a new column also needs an `ALTER TABLE` for those. In `worker/wrangler.jsonc`, only add migrations: `deleted_classes` erases everything the class stored.
+- **Existing accounts keep their old tables.** `Group` creates its tables only when an account is made, so a new table or column there also needs a migration for existing accounts. In `Directory`, only a new column does. Some inserts go by position, so a new column breaks them. In `worker/wrangler.jsonc`, only add migrations: `deleted_classes` erases everything the class stored.
+- **Never run the Android device tests on a phone or tablet in use.** They replace Skiff and then uninstall it, and the device's only key and trust list go with it. Use an emulator.
 - **Never replace, delete or commit the release keys** in `~/Library/Application Support/Skiff/release`. Without them, nobody who installed Skiff can get another update.
 - **Keep `worker/public/privacy.html` true.** It promises what the service stores and sees. Change it together with anything the Worker stores, logs or sends on.
 - **Run `setup.sh`, `publish.sh` and `wrangler deploy` only when asked.** They change the live service, and `setup.sh` also replaces the installed apps.
@@ -43,8 +45,8 @@ Run what covers the parts you changed, and say so if you could not:
 ```sh
 (cd worker && npm test)
 (cd mac && swift test --disable-keychain && ./build.sh)
-(cd android && ./gradlew testDebugUnitTest lintDebug assembleRelease)  # needs JAVA_HOME, see setup.sh
-(cd android && ./gradlew connectedDebugAndroidTest)                    # needs a device or emulator
+(cd android && ./gradlew testDebugUnitTest lintDebug assembleRelease)  # needs JAVA_HOME and ANDROID_HOME, see setup.sh
+(cd android && ./gradlew connectedDebugAndroidTest)                    # emulator only, see above
 ```
 
 `swift run --disable-keychain -c release Bench 1500 80 1` in `mac/` measures delay and sharpness, for changes to video.

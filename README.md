@@ -174,10 +174,10 @@ Run these from this folder:
 # Mac app
 (cd mac && swift test --disable-keychain)
 
-# Android unit tests (needs JAVA_HOME; setup.sh shows the usual path)
+# Android unit tests (needs JAVA_HOME and ANDROID_HOME; setup.sh shows the usual paths)
 (cd android && ./gradlew testDebugUnitTest)
 
-# Android tests on a connected device or emulator
+# Android tests on an emulator or a spare device. They uninstall Skiff there afterwards, so a paired device has to be paired again
 (cd android && ./gradlew connectedDebugAndroidTest)
 
 # Speed on a simulated network: 1500 kbps, 80 ms round trip, 1% loss

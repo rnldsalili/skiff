@@ -23,7 +23,7 @@ export class Group extends DurableObject {
   get group() { return this.ctx.storage.kv.get("group"); }
   sockets(id) { return this.ctx.getWebSockets(id).filter((ws) => ws.readyState === WebSocket.OPEN); }
 
-  // The Worker calls these. Those that can refuse return [status, reason].
+  // The Worker calls these, up to fetch. Those that can refuse return [status, reason].
 
   create(group, device) {
     if (this.exists) return [409, "This account already exists."];

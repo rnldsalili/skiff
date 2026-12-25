@@ -11,6 +11,7 @@ struct Signal: Codable {
 
 /// Use it on the main thread.
 @Observable public final class Fleet {
+  /// Also the oldest version that this Mac accepts, so raising it shuts out devices that haven't updated.
   static let version = 2
 
   public struct Device: Decodable, Identifiable, Equatable {

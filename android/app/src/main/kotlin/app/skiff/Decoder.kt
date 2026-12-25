@@ -112,7 +112,7 @@ class Decoder(private val surface: Surface) : VideoDecoder {
 
     companion object {
         private val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder && MediaFormat.MIMETYPE_VIDEO_AVC in it.supportedTypes }
-        /** Some chips have a separate decoder that holds no frames back, which Android doesn't choose by itself. Null once it failed. */
+        /** Some chips have a separate decoder that holds no frames back, which Android doesn't choose by itself. Null if there is none, or once it failed. */
         @Volatile internal var fast = all.find {
             val abilities = it.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
             it.isHardwareAccelerated && abilities.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) && !abilities.isFeatureRequired(MediaCodecInfo.CodecCapabilities.FEATURE_SecurePlayback)
