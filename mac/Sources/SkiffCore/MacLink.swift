@@ -18,6 +18,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public var onDisplays: (_ shown: Int, _ all: [Shown]) -> Void = { _, _ in }
   public var onWindow: (CGRect) -> Void = { _ in }
   public var onNote: (String) -> Void = { _ in }
+  /// What the other Mac says about a finger's tap: where it landed ("hit"), or where text goes ("caret").
+  public var onTouch: (_ kind: String, _ place: CGRect, _ isTapped: Bool) -> Void = { _, _, _ in }
   public var onClipboard: (_ text: String, _ isSecret: Bool) -> Void = { _, _ in }
   public var onTerminal: (Data) -> Void = { _ in }
   public var onTerminals: ([Shell]) -> Void = { _ in }
@@ -113,6 +115,16 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   private func toTerminal(_ message: Message) { send(message, on: knowsTerminals ? "terminal" : "control") }
   public func write(_ data: Data) { _ = send(data, on: "terminal", isBinary: true) }
   public func choose(display: Int) { send(Message(t: "display", n: display)) }
+  /// Taps the way an Android device does, which a Mac has no use for except in tests.
+  public func tap(at point: CGPoint, reach: Double, number: Int, held: TimeInterval) {
+    send(Message(t: "touch", on: true))
+    send(Message(t: "aim", x: point.x, y: point.y, w: reach))
+    DispatchQueue.main.asyncAfter(deadline: .now() + held) { [weak self] in
+      self?.send(Message(t: "down", n: number, x: point.x, y: point.y, b: "left", c: 1, on: true))
+      self?.send(Message(t: "up", n: number + 1, x: point.x, y: point.y, b: "left", c: 1, on: true))
+    }
+  }
+  public func type(_ text: String) { send(Message(t: "text", s: text)) }
   public func showMissionControl() { send(Message(t: "do", s: "mission")) }
   public func lock() { send(Message(t: "do", s: "lock")) }
   public func hear(_ isOn: Bool) { send(Message(t: "sound", on: isOn)) }
@@ -277,6 +289,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
       onTerminals((m.d ?? []).map { Shell(id: $0.n, folder: $0.s, command: $0.b, needsUser: $0.on == true) })
     case "clip": if awaitsClipboard, let text = m.s { awaitsClipboard = false; onClipboard(text, m.on == true) }
     case "note": onNote(m.s ?? "")
+    case "hit", "caret": if let x = m.x, let y = m.y { onTouch(m.t, CGRect(x: x, y: y, width: m.w ?? 0, height: m.h ?? 0), m.on == true) }
     case "bye": goodbye(m.s)
     default: break
     }

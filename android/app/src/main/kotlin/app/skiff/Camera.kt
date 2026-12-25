@@ -85,6 +85,28 @@ class Camera {
         pointerY = (y + spotY / scale).coerceIn(0f, macH - 1)
     }
 
+    fun placePointer(atX: Float, atY: Float) {
+        if (!isReady) return
+        pointerX = atX.coerceIn(0f, macW - 1)
+        pointerY = atY.coerceIn(0f, macH - 1)
+        follow()
+    }
+
+    /** Moves the view only when [area] is covered or close to an edge, and then far enough that it stays for a while. */
+    fun reveal(area: Area) {
+        if (!isReady) return
+        fun bring(at: Float, from: Float, size: Float, seen: Float): Float {
+            val margin = seen * 0.12f
+            if (size > seen - 2 * margin) return if (from > at + seen - margin || from + size < at + margin) from - margin else at
+            return if (from >= at + margin && from + size <= at + seen - margin) at else from + size / 2 - seen / 2
+        }
+        x = bring(x, area.x, area.w, width / scale)
+        y = bring(y, area.y, area.h, free / scale)
+        settle()
+        pointerX = pointerX.coerceIn(max(x, 0f), min(x + width / scale, macW) - 1)
+        pointerY = pointerY.coerceIn(max(y, 0f), min(y + free / scale, macH) - 1)
+    }
+
     private fun slide(now: Float, from: Float, to: Float, room: Float, most: Float): Float {
         val zone = room / 4
         if (to > from && to > room - zone) { val start = max(from, room - zone); return now + (most - now) * (to - start) / (room - start) }

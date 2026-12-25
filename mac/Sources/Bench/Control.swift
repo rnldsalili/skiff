@@ -46,6 +46,17 @@ import SkiffCore
   link.button("left", isDown: true, at: CGPoint(x: 10, y: 20), clicks: 1, modifiers: [], number: 1)
   link.button("left", isDown: false, at: CGPoint(x: 10, y: 20), clicks: 1, modifiers: [], number: 2)
 
+  var touches: [String: (place: CGRect, isTapped: Bool)] = [:]
+  link.onTouch = { touches[$0] = ($1, $2) }
+  let button = CGRect(x: 1280 - 422, y: 402, width: 80, height: 80)
+  link.tap(at: CGPoint(x: button.minX - 6, y: button.midY), reach: 12, number: 10, held: 0.06)
+  await check("a tap just beside a button lands on it") { touches["hit"].map { button.contains($0.place.origin) } == true && touches["caret"] == nil }
+  link.tap(at: CGPoint(x: 1280 - 300, y: 720 - 45), reach: 12, number: 12, held: 0.06)
+  await check("a tap into a text field says where the text goes") { touches["caret"]?.isTapped == true }
+  let caret = touches["caret"]?.place.minX ?? 0
+  link.type("ab")
+  await check("and typing moves that") { touches["caret"].map { $0.place.minX > caret + 15 && !$0.isTapped } == true }
+
   link.askForClipboard()
   await check("says when the clipboard is empty") { note.contains("no copied text") || clip != nil }
   try? link.give(clipboard: "Grüße 👋 from Bench")

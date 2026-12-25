@@ -22,6 +22,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private var peer: RTCPeerConnection!, uplink: Uplink!, line: TerminalLine!
   private var channels: [String: RTCDataChannel] = [:]
   private var screen: Screen?, sound: Sound?
+  private let touch: Touch
   private var displayAwake: Assertion?
   private let heard = OSAllocatedUnfairLock(initialState: Date())
   private let shown = OSAllocatedUnfairLock<Display?>(initialState: nil) // set on the main thread, read by the input queue
@@ -36,6 +37,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     let source = factory.videoSource(forScreenCast: true)
     feed = ScreenFeed(output: source, pacer: pacer)
     files = FileReceiver(folder: desk.downloads)
+    touch = Touch(outline: desk.outline)
     super.init()
     input.post = desk.post
 
@@ -54,6 +56,14 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     channels.values.forEach { $0.delegate = self }
     line = TerminalLine(terminals) { [weak shell = channels["terminal"]] in shell.map { $0.readyState == .open && $0.bufferedAmount > 65_536 } ?? false }
       send: { [weak shell = channels["terminal"]] in shell?.sendData(RTCDataBuffer(data: $0, isBinary: $1)) }
+    touch.onLanding = { [weak self] point, number in
+      if let at = self?.shown.withLock({ $0 })?.local(point) { self?.say(Message(t: "hit", n: number, x: at.x, y: at.y)) }
+    }
+    touch.onText = { [weak self] place, isTapped in
+      guard let self, let display = shown.withLock({ $0 }), display.frame.intersects(place) else { return }
+      let area = display.local(place)
+      say(Message(t: "caret", x: area.minX, y: area.minY, w: area.width, h: area.height, on: isTapped))
+    }
     files.reply = { [weak shell = channels["files"]] in _ = shell?.sendData(RTCDataBuffer(data: $0, isBinary: false)) }
   }
 
@@ -92,6 +102,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       signal(Signal(k: "bye", s: id, why: why.rawValue))
     }
     MainActor.assumeIsolated { screen?.stop() }
+    touch.set(false)
     sound?.stop()
     feed.stop()
     files.drop()
@@ -122,6 +133,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     } else { choose(nil) }
     say(Message(t: "alerts", s: alerts.key, on: alerts.reaches(controller.id)))
     terminals.listen { [weak self] in self?.say(Message(t: "terminals", d: $0)) }
+    say(Message(t: "touch")) // whoever doesn't know this never asks for it
     onConnected()
   }
 
@@ -129,7 +141,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     guard let demo = desk.demo else { return MainActor.assumeIsolated { screen?.choose(id) } }
     guard let display = Display.pick(id, from: demo.displays) else { return }
     show(display, of: demo.displays)
-    demo.start(display.id) { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
+    demo.start(display) { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
   }
 
   /// Main thread.
@@ -171,9 +183,14 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     let point = display?.global(x: m.x ?? 0, y: m.y ?? 0) ?? .zero
     func cells(_ size: Double?, _ usual: Double) -> Int { Int(min(max(size ?? usual, 0), 1000)) }
     if ["down", "up", "scroll", "text", "key", "code"].contains(m.t) { feed.expectChange() }
+    if ["text", "key", "code"].contains(m.t) { touch.typed() }
     switch m.t {
     case "move": input.move(to: point, number: m.n)
-    case "down", "up": input.button(m.b, isDown: m.t == "down", at: point, clicks: m.c ?? 1, modifiers: m.m ?? [], number: m.n)
+    case "down", "up":
+      let isDown = m.t == "down", spot = isDown ? touch.down(at: point, isTap: m.on == true, clicks: m.c ?? 1, number: m.n ?? 0) : touch.up(at: point)
+      input.button(m.b, isDown: isDown, at: spot, clicks: m.c ?? 1, modifiers: m.m ?? [], number: m.n)
+    case "aim": touch.aim(at: point, reach: m.w ?? 0)
+    case "touch": touch.set(m.on == true)
     case "scroll": input.scroll(dx: m.x ?? 0, dy: m.y ?? 0)
     case "text": input.type(m.s ?? "")
     case "key": input.key(m.s ?? "", modifiers: m.m ?? [])

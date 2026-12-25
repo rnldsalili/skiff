@@ -96,6 +96,8 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
     var hasMore by remember { mutableStateOf(false) }
     val seen = LocalContext.current.getSharedPreferences("hints", 0)
     var hasHints by remember { mutableStateOf(!seen.contains("gestures")) }
+    val isTyping = WindowInsets.isImeVisible
+    LaunchedEffect(isTyping) { if (!isTyping) session.screen.forgetText() }
     val hasTabs = session.shells.isNotEmpty() && !(isShort() && WindowInsets.isImeVisible)
     val aboveDock = Modifier.padding(bottom = with(LocalDensity.current) { dockHeight.toDp() })
     val isConnected = session.status == Link.Status.Connected
@@ -366,6 +368,7 @@ private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> U
             Item(R.drawable.file, "Send files", "They go to the Downloads folder on the Mac", then(onPickFiles))
             Item(R.drawable.sound, if (session.hasSound) "Turn sound off" else "Turn sound on", if (session.hasSound) "Stops playing the Mac's sound here" else "Plays the Mac's sound here", then(session::toggleSound))
             if (session.alertKey != null) Item(R.drawable.bell, if (session.hasAlerts) "Turn alerts off" else "Turn alerts on", "For the terminal, when a long command ends or a program needs you", then(onAlerts))
+            if (session.isSmart != null) Item(R.drawable.hand, if (session.isSmart == true) "Turn smart touch off" else "Turn smart touch on", "Taps find the button next to them, and the keyboard opens in text fields", then(session::toggleSmart))
             if (session.displays.size > 1) {
                 Title("Choose a display")
                 for (display in session.displays) Choice(display.name, display.number == session.display, then { session.show(display.number) })

@@ -20,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 import org.unifiedpush.android.connector.data.PushEndpoint
@@ -95,6 +96,9 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     /** Null if the Mac's Skiff is too old to send alerts. */
     var alertKey by mutableStateOf<String?>(null); private set
     var hasAlerts by mutableStateOf(Alerts.isOn(context, mac.id)); private set
+    private val settings = context.getSharedPreferences("screen", 0)
+    /** Null if the Mac's Skiff is too old for it. */
+    var isSmart by mutableStateOf<Boolean?>(null); private set
     private var isTurningAlertsOn = false
     private var picked: Long? = null
     private var wantsClipboard = false // the Mac may answer once, but never fill this clipboard by itself
@@ -132,6 +136,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         if (status != Link.Status.Connected) { sender?.lost(); return }
         if (note == LIMITED) note = null
         knowsShells = false
+        screen.isSmart = false
         if (inTerminal) attachTerminal()
         if (hasSound) control("sound") { put("on", true) }
         outbox?.let { outbox = null; send(it) }
@@ -146,6 +151,12 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     override fun onMessage(message: JSONObject) {
         fun number(name: String) = message.getDouble(name).toFloat()
         when (message.optString("t")) {
+            "touch" -> setSmart(!settings.getBoolean(EXACT, false))
+            "hit" -> screen.landed(message.getInt("n"), number("x"), number("y"))
+            "caret" -> if (!inTerminal) {
+                screen.follow(Area(number("x"), number("y"), number("w"), number("h")))
+                if (message.optBoolean("on")) typing.open()
+            }
             "screen" -> { hasPicture = true; screen.setMac(number("w"), number("h"), number("x"), number("y"), message.getInt("pw")) }
             "window" -> screen.show(Area(number("x"), number("y"), number("w"), number("h")))
             "note" -> { note = message.optString("s"); wantsClipboard = false }
@@ -228,6 +239,9 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         picked = display
         control("display") { put("n", display) }
     }
+
+    private fun setSmart(on: Boolean) { isSmart = on; screen.isSmart = on; control("touch") { put("on", on) } }
+    fun toggleSmart() { settings.edit { putBoolean(EXACT, isSmart == true) }; setSmart(isSmart != true) }
 
     private val audio = context.getSystemService(AudioManager::class.java)
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(Speaker.KIND).setOnAudioFocusChangeListener({ change ->
@@ -393,6 +407,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     }
 
     private companion object {
+        const val EXACT = "exact"
         const val TOO_LONG = "The text you copied is too long to send. Copy a shorter part."
         const val LIMITED = "These two networks don't let your devices connect directly, and today's time for going around that is used up. Put both on the same Wi-Fi, or try again tomorrow."
     }

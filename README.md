@@ -82,6 +82,13 @@ Your phone or tablet screen works like a trackpad.
 
 Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only sends the part you're looking at, so small text stays sharp.
 
+**Smart touch** helps you hit small things:
+
+- A tap that just misses a button or link lands on it. If two are about equally close, or you tap on text or a picture, the tap stays exactly where it is. So do dragging, selecting, a mouse and a pen.
+- The keyboard opens when you tap into a text field, and your view follows the text cursor while you type.
+
+It works in apps that tell macOS what is on their screen. Some, such as many made with Electron, don't, and taps there are exact. The Mac never sends what is in a text field for this, only where it is. To turn it off, choose **More > Turn smart touch off**.
+
 ### With a mouse, trackpad, pen or keyboard on Android
 
 - The Mac's pointer goes where you point. Left, right and middle mouse buttons, the scroll wheel and clicks with a key held down work.
