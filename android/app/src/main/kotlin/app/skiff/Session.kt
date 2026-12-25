@@ -94,6 +94,12 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     var hasSound by mutableStateOf(false); private set
     /** Null if the Mac's Skiff is too old to send alerts. */
     var alertKey by mutableStateOf<String?>(null); private set
+    /** False if the Mac's Skiff is too old to stop the picture and to end this by itself. */
+    var canStay by mutableStateOf(false); private set
+    /** While the user is in another app. */
+    var isAway by mutableStateOf(false); private set
+    /** The connection had ended while the user was in another app. */
+    var isBack = false
     var hasAlerts by mutableStateOf(Alerts.isOn(context, mac.id)); private set
     private var isTurningAlertsOn = false
     private var picked: Long? = null
@@ -129,7 +135,12 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         this.status = status
         wantsClipboard = false
         watch()
-        if (status != Link.Status.Connected) { sender?.lost(); return }
+        if (status != Link.Status.Connected) {
+            sender?.lost()
+            canStay = false
+            if (isAway) main.post { onEnd(this, "lost") } // nobody is there to see it come back
+            return
+        }
         if (note == LIMITED) note = null
         knowsShells = false
         if (inTerminal) attachTerminal()
@@ -151,6 +162,10 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             "note" -> { note = message.optString("s"); wantsClipboard = false }
             "clip" -> if (wantsClipboard) { wantsClipboard = false; keep(message.optString("s"), message.optBoolean("on")) }
             "terminals" -> list(message.optJSONArray("d").objects().map { Shell(it.getInt("n"), it.optString("s"), it.optString("b").ifEmpty { null }, it.optBoolean("on")) })
+            "can" -> {
+                canStay = message.optJSONArray("m")?.strings().orEmpty().contains("away")
+                if (canStay && isBack && Stay.isNews(context)) note = "Skiff can stay connected while you use other apps. Turn that on under More."
+            }
             "alerts" -> {
                 alertKey = message.optString("s")
                 if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
@@ -284,7 +299,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     }
 
     private fun watch() {
-        val seen = AlertPlace(mac.id, shell).takeIf { inTerminal && status == Link.Status.Connected }
+        val seen = AlertPlace(mac.id, shell).takeIf { inTerminal && !isAway && status == Link.Status.Connected }
         Alerts.watching = seen
         if (seen != null) Alerts.clear(context, seen)
     }
@@ -356,14 +371,33 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         }
     }
 
+    /** The Mac sends no picture, counts no terminal as seen and ends this itself some time after [seconds]. */
+    fun leave(seconds: Int) {
+        toTerminal("away") { put("on", true).put("n", seconds) }
+        request++ // what is still on its way belongs to nobody
+        isAway = true
+        link.isAway = true
+        watch()
+    }
+
+    fun comeBack() {
+        toTerminal("away") { put("on", false) }
+        isAway = false
+        link.isAway = false
+        watch()
+        if (inTerminal) attachTerminal() else toTerminal("terminal") { put("on", false) } // the last one may have been closed meanwhile
+    }
+
     fun showTerminal(on: Boolean, number: Int? = null) {
         inTerminal = on
         if (number != null) shell = number
+        if (isAway) return
         watch()
         if (on) attachTerminal() else toTerminal("terminal") { put("on", false) }
     }
 
     private fun attachTerminal(number: Int? = shell) {
+        if (isAway) { shell = number; return }
         val (cols, rows) = terminalSize ?: return
         request++
         asked = number

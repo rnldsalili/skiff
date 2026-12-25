@@ -22,7 +22,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private var peer: RTCPeerConnection!, uplink: Uplink!, line: TerminalLine!
   private var channels: [String: RTCDataChannel] = [:]
   private var screen: Screen?, sound: Sound?
-  private var displayAwake: Assertion?
+  private var displayAwake: Assertion?, awayLimit: DispatchWorkItem?
   private let heard = OSAllocatedUnfairLock(initialState: Date())
   private let shown = OSAllocatedUnfairLock<Display?>(initialState: nil) // set on the main thread, read by the input queue
   private var early: [RTCIceCandidate]? = [] // candidates that arrive before the answer
@@ -100,6 +100,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     work.async { [input] in input.releaseAll() }
     channels.values.forEach { $0.delegate = nil }
     displayAwake = nil
+    awayLimit?.cancel()
     // Closing right away would lose the goodbye.
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [peer, feed, factory] in peer?.close(); _ = (feed, factory) }
     onEnd(why, wasConnected)
@@ -110,9 +111,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     guard !isClosed, !isConnected else { return }
     isConnected = true
     uplink.opened()
-    var activity = IOPMAssertionID(0)
-    IOPMAssertionDeclareUserActivity("Skiff remote control" as CFString, kIOPMUserActiveLocal, &activity) // wakes the display
-    displayAwake = Assertion(kIOPMAssertionTypePreventUserIdleDisplaySleep)
+    keepDisplayAwake()
     if desk.demo == nil {
       let screen = Screen { [weak self] in self?.show($0, of: $1) } onImage: { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
       self.screen = screen
@@ -121,8 +120,26 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       if !CGPreflightScreenCaptureAccess() { note("To see your Mac’s screen, allow Skiff on it under System Settings > Privacy & Security > Screen & System Audio Recording.") }
     } else { choose(nil) }
     say(Message(t: "alerts", s: alerts.key, on: alerts.reaches(controller.id)))
+    say(Message(t: "can", m: ["away"]))
     terminals.listen { [weak self] in self?.say(Message(t: "terminals", d: $0)) }
     onConnected()
+  }
+
+  private func keepDisplayAwake() {
+    var activity = IOPMAssertionID(0)
+    IOPMAssertionDeclareUserActivity("Skiff remote control" as CFString, kIOPMUserActiveLocal, &activity) // wakes the display
+    displayAwake = Assertion(kIOPMAssertionTypePreventUserIdleDisplaySleep)
+  }
+
+  /// The other device ends this itself after `seconds`, unless it is asleep or its clock stood still. Nil when it is back.
+  private func leaveAlone(for seconds: Int?) {
+    guard !isClosed else { return }
+    awayLimit?.cancel()
+    guard let seconds else { return keepDisplayAwake() }
+    displayAwake = Assertion(kIOPMAssertionTypePreventUserIdleSystemSleep)
+    let limit = DispatchWorkItem { [weak self] in self?.end(.closed) }
+    awayLimit = limit
+    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(min(max(seconds, 0), 3600) + 15), execute: limit)
   }
 
   private func choose(_ id: Int?) {
@@ -196,6 +213,11 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       feed.setPaused(isOpen)
       guard isOpen else { return line.leave() }
       if !line.open(m.n, cols: cells(m.w, 80), rows: cells(m.h, 24), isNamed: isNamed, request: m.c) { note("You have \(Terminals.most) terminals open. Close one first.") }
+    case "away": // over the terminal's channel, so that it can't arrive after a terminal that was opened later
+      let isAway = m.on == true
+      feed.setHidden(isAway)
+      if isAway { line.leave(); input.releaseAll() }
+      DispatchQueue.main.async { [weak self] in self?.leaveAlone(for: isAway ? m.n ?? 0 : nil) }
     case "type": if let number = m.n { line.type(in: number) }
     case "close": if let number = m.n { terminals.close(number) }
     case "resize": line.resize(cols: cells(m.w, 80), rows: cells(m.h, 24))

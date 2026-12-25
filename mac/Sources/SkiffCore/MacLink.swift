@@ -113,6 +113,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   private func toTerminal(_ message: Message) { send(message, on: knowsTerminals ? "terminal" : "control") }
   public func write(_ data: Data) { _ = send(data, on: "terminal", isBinary: true) }
   public func choose(display: Int) { send(Message(t: "display", n: display)) }
+  public func leaveAlone(for seconds: Int) { toTerminal(Message(t: "away", n: seconds, on: true)) }
+  public func comeBack() { toTerminal(Message(t: "away", on: false)) }
   public func showMissionControl() { send(Message(t: "do", s: "mission")) }
   public func lock() { send(Message(t: "do", s: "lock")) }
   public func hear(_ isOn: Bool) { send(Message(t: "sound", on: isOn)) }

@@ -25,7 +25,7 @@ public final class ScreenFeed {
   private let queue = DispatchQueue(label: "app.skiff.feed", qos: .userInteractive)
   private let context = CIContext(options: [.workingColorSpace: NSNull(), .cacheIntermediates: false, .highQualityDownsample: true])
   private var pool: CVPixelBufferPool?, poolSize = (0, 0)
-  private var latest: CVPixelBuffer?, scale = 1.0, view: Viewport?, isPaused = false
+  private var latest: CVPixelBuffer?, scale = 1.0, view: Viewport?, isPaused = false, isHidden = false
   private let pacer: Pacer
   private var next: DispatchWorkItem?, lastChange = 0.0, lastInput = -Double.infinity
 
@@ -57,6 +57,11 @@ public final class ScreenFeed {
     queue.async { self.isPaused = paused; paused ? self.next?.cancel() : self.changed(1) }
   }
 
+  /// While the other device shows something else entirely, whatever else it looks at.
+  func setHidden(_ hidden: Bool) {
+    queue.async { self.isHidden = hidden; hidden ? self.next?.cancel() : self.changed(1) }
+  }
+
   public func expectChange() { queue.async { self.lastInput = nowMs() } }
 
   public func stop() { queue.sync { next?.cancel(); latest = nil; view = nil } }
@@ -70,7 +75,7 @@ public final class ScreenFeed {
 
   private func schedule(after delay: Double) {
     next?.cancel()
-    guard !isPaused else { return }
+    guard !isPaused, !isHidden else { return }
     let item = DispatchWorkItem { [weak self] in
       guard let self else { return }
       let wait = pacer.wait(now: nowMs())

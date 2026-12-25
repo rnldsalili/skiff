@@ -102,6 +102,7 @@ Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only se
 - **Use several terminals:** tap **+** above the terminal to open another one in the same folder, up to 10. Each tab shows its folder and what it runs. An orange dot means that something happened there while you looked elsewhere. Closing a tab ends what runs in it.
 - **Get alerts from the terminal (Android):** choose **More > Turn alerts on**. When you aren't looking at the terminal, your phone or tablet tells you that a command of 10 seconds or more ended, or that a program such as Claude Code is done or needs you. Tap the alert to open that terminal. Alerts need Google Play services, or an app such as [ntfy](https://ntfy.sh).
 - **Copy text:** on Android, choose **More > Send clipboard** or **More > Get clipboard**. On a Mac, click **Send Clipboard** or **Get Clipboard** in the toolbar. Skiff only copies text, and never does it on its own.
+- **Stay connected for a moment (Android):** when you switch to another app or lock the screen, Skiff stays connected for 5 minutes, so that you can come back to the same place. A notification shows this and has a **Disconnect** button. The picture stops meanwhile, but sound and files go on. Under **More > When you leave Skiff** you can choose 15 minutes or turn this off. It needs Android's permission to show notifications.
 - **Send files:** on Android, choose **More > Send files**, or share files to Skiff from another app. On a Mac, drop files on the window or choose **More > Send Files**. Files arrive in the controlled Mac's `Downloads` folder.
 - **Hear sound:** sound starts muted. Turn it on with **sound** (or **More > Turn sound on**) on Android, or **Sound** in the toolbar on a Mac. The Mac's own speakers keep playing.
 - **Switch displays:** if the Mac has more than one display, pick the one you want under **More** on Android or **Display** in the toolbar on a Mac.
@@ -130,7 +131,7 @@ Every device has its own key, and each Mac keeps its own list of the devices it 
 - **The Mac must be awake.** While **Allow This Mac to Be Controlled** is on, Skiff keeps the Mac awake if it is plugged in or a device is connected. On battery with no device connected, it can fall asleep. Closing the lid may put it to sleep at any time.
 - **After a restart, someone must unlock the Mac in person.** FileVault, the Mac's disk encryption, keeps macOS locked until then.
 - **Only one device can control a Mac at a time.**
-- **Files only go to the Mac**, one after another. On Android, if you leave the app, the remaining files wait until you come back.
+- **Files only go to the Mac**, one after another. On Android, if you leave the app for longer than Skiff stays connected, the remaining files wait until you come back.
 - **You can have up to 20 devices** in an account.
 
 ## Share it with others

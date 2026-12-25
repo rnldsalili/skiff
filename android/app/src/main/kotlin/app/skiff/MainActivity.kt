@@ -23,6 +23,7 @@ import android.security.keystore.UserNotAuthenticatedException
 import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -75,10 +76,13 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private var resume: String? = null
     private var paired: String? = null
     private var isUnlocking = false
+    private var isStarted = false
+    private var isAway by mutableStateOf(false) // the session goes on, but nobody may see or use it before Skiff knows who came back
     private var alerted: AlertPlace? = null // where the tapped alert came from
     private val isPublished = BuildConfig.SERVER.isNotEmpty()
     private val files = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) deliver(Shared(it, null, isAgreed = true)) }
     private val mayNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isAllowed -> if (isAllowed) toggleAlerts() else session?.note = NO_ALERTS }
+    private val mayStay = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isAllowed -> if (!isAllowed) session?.note = NO_NOTICE }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -124,7 +128,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     /** An attached keyboard always types on the Mac, whatever was clicked last. */
     @SuppressLint("RestrictedApi") // lint mistakes this public Activity method for an internal one of androidx.core
     override fun dispatchKeyEvent(event: KeyEvent) =
-        session?.takeIf { it.status == Link.Status.Connected }?.typing?.dispatchKeyEvent(event) == true || super.dispatchKeyEvent(event)
+        session?.takeIf { it.status == Link.Status.Connected && !isAway }?.typing?.dispatchKeyEvent(event) == true || super.dispatchKeyEvent(event)
 
     override fun onConfigurationChanged(new: Configuration) {
         super.onConfigurationChanged(new)
@@ -137,21 +141,68 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
 
     override fun onStart() {
         super.onStart()
+        isStarted = true
         updates.check()
-        fleet?.open()
+        if (session == null || fleet?.isOnline == false) fleet?.open()
         lookForSignIn()
-        if (alerted == null) resume?.let { connect(it, take = false) }
+        if (isAway) comeBack()
+        else if (alerted == null) resume?.let { connect(it, take = false); session?.isBack = true }
     }
 
-    /** Holding a connection in the background would drain the battery and keep the Mac open to this phone. */
     override fun onStop() {
         super.onStop()
+        isStarted = false
+        main.removeCallbacksAndMessages(null)
+        isUnlocking = false
+        if (isAway || stay()) return
         val open = session?.mac?.id
         end(isDone = false)
         resume = open
         fleet?.close()
-        main.removeCallbacksAndMessages(null)
-        isUnlocking = false
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (session != null) end(isDone = false)
+    }
+
+    private fun stay(): Boolean {
+        val session = session?.takeIf { it.canStay && it.status == Link.Status.Connected } ?: return false
+        val minutes = Stay.minutes(this)
+        if (isFinishing || !Stay.start(this, session.mac.name, minutes, ::stayed)) return false
+        session.leave(minutes * 60)
+        isAway = true
+        content.visibility = View.INVISIBLE
+        return true
+    }
+
+    private val content get() = findViewById<View>(android.R.id.content)
+
+    private fun stayed(why: Stay.End) {
+        val open = session?.mac?.id
+        end(isDone = why == Stay.End.Tapped)
+        if (why != Stay.End.Tapped) resume = open
+    }
+
+    /** Asks who this is if a new connection would ask too. */
+    private fun comeBack() = withKey {
+        if (!isStarted) return@withKey // the next start gets here again
+        if (!isAway) { resume?.let { mac -> connect(mac, take = false, it) }; return@withKey } // it ended while Skiff was asking
+        show()
+        session?.comeBack()
+        if (shared?.isAgreed == true) sendShared()
+    }
+
+    private fun show() {
+        isAway = false
+        Stay.stop()
+        content.visibility = View.VISIBLE
+    }
+
+    private fun stayFor(minutes: Int) {
+        Stay.setMinutes(this, minutes)
+        if (minutes == 0 || Stay.isVisible(this)) return
+        if (Stay.mustAsk(this)) mayStay.launch(Manifest.permission.POST_NOTIFICATIONS) else session?.note = NO_NOTICE
     }
 
     /** An alert that the user taps while Skiff asks who they are decides where this goes. */
@@ -170,6 +221,10 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
 
     private fun ended(session: Session, why: String) {
         if (session !== this.session) return
+        if (why == "lost") {
+            if (isAway) { end(isDone = false); resume = session.mac.id }
+            return
+        }
         val mac = session.mac.name
         val user = fleet?.run { find(find(session.mac.id)?.busy.orEmpty()) }?.takeIf { it.id != me.id }
         end(when (why) {
@@ -185,12 +240,14 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
 
     private fun end(reason: String? = null, isDone: Boolean = true) {
         resume = null
+        if (isAway) show()
         session?.typing?.close()
         val unsent = session?.close(isDone)
         session = null
         if (!isDone && unsent != null) shared = unsent
         note = reason ?: if (isDone && unsent != null) "Skiff stopped sending ${unsent.title}." else null
         immersive(false)
+        if (!isStarted) fleet?.close()
     }
 
     private fun immersive(on: Boolean) {
@@ -208,7 +265,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     }
 
     private fun sendShared() {
-        val session = session ?: return
+        val session = session?.takeIf { !isAway } ?: return
         val new = shared ?: return
         shared = null
         session.send(new)
@@ -259,21 +316,26 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private fun withKey(mayAsk: Boolean = true, then: (PrivateKey) -> Unit) {
         note = null
         val key = try { vault.load() } catch (e: UserNotAuthenticatedException) {
-            if (mayAsk) unlock { withKey(mayAsk = false, then) } else note = "Skiff has to check that it's you first. Try again."
+            if (mayAsk) unlock { withKey(mayAsk = false, then) } else refuse("Skiff has to check that it's you first. Try again.")
             return
         } catch (e: KeyPermanentlyInvalidatedException) {
             return leave("The screen lock on this $here changed. To keep your Macs safe, Skiff forgot them. Pair this $here again.")
         } catch (e: Exception) {
             Log.e("Skiff", "Could not open the key", e)
-            note = "Skiff couldn't open its settings. Try again. If that doesn't help, restart this $here."
+            refuse("Skiff couldn't open its settings. Try again. If that doesn't help, restart this $here.")
             return
         }
         then(key ?: return leave("Skiff no longer knows your other devices. Pair this $here again."))
     }
 
+    /** Leaving Skiff also cancels the question. The next start then asks again. */
+    private fun refuse(reason: String) {
+        if (!isAway) note = reason else if (isStarted) end(reason, isDone = false)
+    }
+
     private fun unlock(then: () -> Unit) {
         if (!getSystemService(android.app.KeyguardManager::class.java).isDeviceSecure) {
-            note = "This $here has no screen lock, so anyone holding it could control your Mac. Set one in Android's settings, then try again."
+            refuse("This $here has no screen lock, so anyone holding it could control your Mac. Set one in Android's settings, then try again.")
             return
         }
         isUnlocking = true
@@ -285,7 +347,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
                     isUnlocking = false
                     alerted = null
                     Log.i("Skiff", "Not unlocked: $code $message")
-                    note = if (code == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT) "Too many tries. Wait a minute, then try again." else "Skiff has to check that it's you first. Try again."
+                    refuse(if (code == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT) "Too many tries. Wait a minute, then try again." else "Skiff has to check that it's you first. Try again.")
                 }
             })
     }
@@ -399,7 +461,8 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         when {
             session != null -> key(session) { SessionScreen(
                 session, fleet?.macs.orEmpty().filter { it.id != session.mac.id && it.isReady && it.id in fleet!!.trusted },
-                onSwitch = { connect(it.id, take = true, session.key) }, onPickFiles = { files.launch("*/*") }, onAlerts = ::toggleAlerts, onClose = ::end,
+                onSwitch = { connect(it.id, take = true, session.key) }, onPickFiles = { files.launch("*/*") }, onAlerts = ::toggleAlerts, onStay = ::stayFor,
+                onClose = ::end,
             ) }
             isPairing -> Sea("Pairing…", null, Boat.Sailing) {}
             isSigningIn -> SigningIn()
@@ -409,7 +472,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
             invite != null -> Inviting(fleet, invite.code.toString())
             else -> Devices(fleet)
         }
-        shared?.let { if (session != null) AskToSend(it, session.mac.name, ::sendShared) { shared = null } }
+        shared?.let { if (session != null && !isAway) AskToSend(it, session.mac.name, ::sendShared) { shared = null } }
     }
 
     @Composable
@@ -497,5 +560,8 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         }
     }
 
-    private companion object { const val NO_ALERTS = "Android doesn't let Skiff show alerts. Allow notifications for Skiff in Android's settings, then try again." }
+    private companion object {
+        const val NO_ALERTS = "Android doesn't let Skiff show alerts. Allow notifications for Skiff in Android's settings, then try again."
+        const val NO_NOTICE = "Skiff only stays connected while a notification says so. Allow notifications for Skiff in Android's settings, then choose this again."
+    }
 }

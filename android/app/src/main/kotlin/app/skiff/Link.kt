@@ -55,6 +55,9 @@ class Link(
     @Volatile private var lastPong = 0L
     private var lastBytes = 0L
     private var lastBytesAt = 0L
+    /** Asks less often whether the Mac is still there, to save power. */
+    var isAway = false
+        set(value) { field = value; if (isOpen) { stopTimers(); lastPong = System.nanoTime(); measure() } }
 
     init {
         PeerConnectionFactory.initialize(
@@ -204,8 +207,9 @@ class Link(
 
     private fun measure() {
         val silent = (System.nanoTime() - lastPong) / 1_000_000_000
-        if (silent >= 8) return retry(0)
+        if (silent >= if (isAway) 25 else 8) return retry(0)
         send("control", JSONObject().put("t", "ping").put("at", System.nanoTime() / 1e6))
+        if (isAway) { main.postDelayed(::measure, timers, 8_000); return }
         peer?.getStats { report ->
             val all = report.statsMap.values
             val bytes = all.firstOrNull { it.type == "inbound-rtp" }?.members?.get("bytesReceived")?.toString()?.toLongOrNull() ?: 0
