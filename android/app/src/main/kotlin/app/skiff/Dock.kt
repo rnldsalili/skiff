@@ -92,7 +92,7 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onClose: () -> Unit) {
+fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onStay: (minutes: Int) -> Unit, onWake: (() -> Unit)?, onClose: () -> Unit) {
     var dockHeight by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(false) }
     val seen = LocalContext.current.getSharedPreferences("hints", 0)
@@ -130,9 +130,19 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
                 Getting(session.macFiles, mac)
             }
         } else when (session.status) {
-            Link.Status.MacOffline -> Sea("Waiting for $mac", "It's asleep, offline or can't be controlled right now. This connects by itself when it's back.", Boat.Anchored) { SailButton("Cancel", onClick = onClose) }
+            Link.Status.MacOffline -> Sea("Waiting for $mac", session.note ?: "It's asleep, offline or can't be controlled right now. This connects by itself when it's back.", Boat.Anchored) {
+                SailButton("Cancel", onClick = onClose)
+                if (onWake != null) QuietButton("Wake it through another Mac", onWake)
+            }
             Link.Status.Connected -> Sea("Connected", session.note ?: "Waiting for the picture…", Boat.Sailing, aboveDock) {}
-            else -> Sea("Connecting to $mac", session.note, Boat.Sailing) { SailButton("Cancel", onClick = onClose) }
+            else -> {
+                var isSlow by remember { mutableStateOf(false) } // a Mac that just fell asleep still counts as online
+                LaunchedEffect(Unit) { delay(8000); isSlow = true }
+                Sea("Connecting to $mac", session.note, Boat.Sailing) {
+                    SailButton("Cancel", onClick = onClose)
+                    if (isSlow && onWake != null) QuietButton("Wake it through another Mac", onWake)
+                }
+            }
         }
         if (isConnected || hasContent) {
             Surface(
@@ -149,7 +159,7 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
         WebScreen(session.web, mac, isConnected, session.note)
         if (hasHints && session.hasPicture && !session.inTerminal) Hints(aboveDock) { hasHints = false; seen.edit().putBoolean("gestures", true).apply() }
     }
-    if (hasMore) More(session, others, onSwitch, onPickFiles, onAlerts, { hasHints = true }) { hasMore = false }
+    if (hasMore && !session.isAway) More(session, others, onSwitch, onPickFiles, onAlerts, onStay, { hasHints = true }) { hasMore = false }
 }
 
 @Composable
@@ -208,7 +218,7 @@ private fun Tabs(session: Session, modifier: Modifier) {
         }
         IconButton(session::openTerminal) { Icon(painterResource(R.drawable.plus), "New terminal", Modifier.size(22.dp), DOCK_TEXT) }
     }
-    closing?.let { shell ->
+    closing?.takeIf { !session.isAway }?.let { shell ->
         Dialog("Close this terminal?", "Close", { session.closeTerminal(shell); closing = null }, { closing = null }) { Text("${shell.command} is still running in it and will be stopped.") }
     }
 }
@@ -367,7 +377,7 @@ private fun Stats(session: Session, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onHints: () -> Unit, onDone: () -> Unit) {
+private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onStay: (minutes: Int) -> Unit, onHints: () -> Unit, onDone: () -> Unit) {
     ModalBottomSheet(onDone, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             Text(session.mac.name, Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
@@ -387,6 +397,12 @@ private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> U
             if (others.isNotEmpty()) {
                 Title("Switch to")
                 for (mac in others) Item(R.drawable.laptop, mac.name, if (mac.busy.isEmpty()) "Online" else "In use. Tap to take over") { onDone(); onSwitch(mac) }
+            }
+            if (session.canStay) {
+                val context = LocalContext.current
+                val chosen = if (Stay.isVisible(context)) Stay.minutes(context) else 0
+                Title("When you leave Skiff")
+                for (minutes in Stay.CHOICES) Choice(if (minutes == 0) "Disconnect" else "Stay connected for $minutes minutes", minutes == chosen, then { onStay(minutes) })
             }
             Title("Help")
             Item(R.drawable.hand, "Gestures and buttons", "How to use this screen", then(onHints))

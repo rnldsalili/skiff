@@ -22,18 +22,19 @@ class Link(
     context: Context, private val fleet: Fleet, val mac: String, private val key: PrivateKey,
     private var take: Boolean, // only right after the tap may this push out another device, never when trying again
     surface: Surface, private val listener: Listener,
+    private val greeting: String = "ready",
 ) {
     interface Listener {
         fun onStatus(status: Status)
         fun onMessage(message: JSONObject)
-        fun onTerminal(bytes: ByteArray)
+        fun onTerminal(bytes: ByteArray) {}
         /** Which terminal the following output belongs to. */
-        fun onTerminalShown(message: JSONObject)
+        fun onTerminalShown(message: JSONObject) {}
         /** Comes on WebRTC's own thread. */
-        fun onSound(message: ByteArray)
-        fun onFiles(message: JSONObject)
-        fun onStats(text: String, isLate: Boolean)
-        fun onLimited()
+        fun onSound(message: ByteArray) {}
+        fun onFiles(message: JSONObject) {}
+        fun onStats(text: String, isLate: Boolean) {}
+        fun onLimited() {}
         fun onEnd(why: String)
     }
 
@@ -55,6 +56,10 @@ class Link(
     @Volatile private var lastPong = 0L
     private var lastBytes = 0L
     private var lastBytesAt = 0L
+    /** Asks less often whether the Mac is still there, to save power. */
+    var isAway = false
+        set(value) { field = value; if (isOpen) { stopTimers(); lastPong = System.nanoTime(); measure() } }
+    private var hurryUntil = 0L
 
     init {
         PeerConnectionFactory.initialize(
@@ -134,6 +139,14 @@ class Link(
         listener.onEnd(why)
     }
 
+    /** The Mac was just woken, may fall asleep again soon and may still count as online from before. */
+    fun hurry() {
+        hurryUntil = System.nanoTime() + 120_000_000_000
+        if (id.isNotEmpty()) askAgainSoon()
+    }
+
+    private fun askAgainSoon() = main.postDelayed({ if (!closed && !isOpen && peer == null) { stopTimers(); drop(); hello() } }, timers, 5_000)
+
     fun look() {
         if (closed) return
         if (mac !in fleet.trusted) return end("removed")
@@ -181,6 +194,7 @@ class Link(
         listener.onStatus(Status.Connecting)
         id = UUID.randomUUID().toString()
         early = mutableListOf()
+        if (System.nanoTime() < hurryUntil) askAgainSoon()
         if (signal("hello") { put("v", VERSION).put("take", take) }) take = false
         main.postDelayed({ if (!isOpen) { if (isLimited) listener.onLimited(); retry(0) } }, timers, 20_000)
     }
@@ -211,7 +225,7 @@ class Link(
         if (isOpen) return
         isOpen = true
         stopTimers()
-        send("control", JSONObject().put("t", "ready"))
+        send("control", JSONObject().put("t", greeting))
         lastPong = System.nanoTime()
         listener.onStatus(Status.Connected)
         measure()
@@ -219,8 +233,9 @@ class Link(
 
     private fun measure() {
         val silent = (System.nanoTime() - lastPong) / 1_000_000_000
-        if (silent >= 8) return retry(0)
+        if (silent >= if (isAway) 25 else 8) return retry(0)
         send("control", JSONObject().put("t", "ping").put("at", System.nanoTime() / 1e6))
+        if (isAway) { main.postDelayed(::measure, timers, 8_000); return }
         peer?.getStats { report ->
             val all = report.statsMap.values
             val bytes = all.firstOrNull { it.type == "inbound-rtp" }?.members?.get("bytesReceived")?.toString()?.toLongOrNull() ?: 0

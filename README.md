@@ -105,6 +105,7 @@ Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only se
 - **Show something to a coding agent (Android):** while you see the Mac's screen, tap **show** or choose **More > Show to an agent**. Draw on the picture with your finger, write what the agent should know and choose its terminal. **Send** also presses Return, and **Type only** lets you look at it first. This works with agents that take pictures, such as Claude Code and Codex, and they pass the picture on to the company behind them. The Mac keeps the last 50 pictures for up to 7 days, in a folder that only your user account can open.
 - **Get alerts from the terminal (Android):** choose **More > Turn alerts on**. When you aren't looking at the terminal, your phone or tablet tells you that a command of 10 seconds or more ended, or that a program such as Claude Code is done or needs you. Tap the alert to open that terminal. Alerts need Google Play services, or an app such as [ntfy](https://ntfy.sh).
 - **Copy text:** on Android, choose **More > Send clipboard** or **More > Get clipboard**. On a Mac, click **Send Clipboard** or **Get Clipboard** in the toolbar. Skiff only copies text, and never does it on its own.
+- **Stay connected for a moment (Android):** when you switch to another app or lock the screen, Skiff stays connected for 5 minutes, so that you can come back to the same place. A notification shows this and has a **Disconnect** button. The picture stops meanwhile, but sound and files go on. Under **More > When you leave Skiff** you can choose 15 minutes or turn this off. It needs Android's permission to show notifications.
 - **Send files:** on Android, choose **More > Send files**, or share files to Skiff from another app. On a Mac, drop files on the window or choose **More > Send Files**. Files arrive in the controlled Mac's `Downloads` folder.
 - **Get files from the Mac (Android):** choose **More > Files on the Mac**. Tap folders to open them and files to choose them, then tap **Open** or **Save to Downloads**. If the connection drops, a file goes on where it stopped. The first time, macOS may ask on the Mac's screen whether Skiff may open a folder such as Desktop or Documents.
 - **Open the Mac's websites (Android):** choose **More > Website on the Mac**, then pick a program that is waiting for visitors or type its port. You can also tap an address such as `localhost:5173` in the terminal. The page opens inside Skiff, and live reload, cookies and sign-ins work as they do on the Mac. Other apps on the phone can't use the connection. If the page needs another port of the Mac, Skiff asks first.
@@ -120,6 +121,17 @@ To add a device, you need a code from one you already use. Each code works once,
 
 **Lost a phone or Mac?** Remove it under **My devices** on any other device. That ends its connection right away and locks it out for good. Any passkeys added from it stop working too. Then check the list for devices you don't recognize and remove those as well: whoever had the lost one may have added them, and they keep their access.
 
+### Wake or unlock a Mac through another one
+
+If a Mac is asleep, another Mac on the same network that is awake can help. Both need **Allow This Mac to Be Controlled**, and your phone or tablet must have been connected to each of them once with this version of Skiff. This works from Android only.
+
+**Wake it:** under **My devices**, tap **Wake** next to the sleeping Mac. Skiff then connects as soon as it answers. This only works if **Wake for network access** is on in that Mac's System Settings (under **Energy**, or **Battery > Options** on a laptop) and it is plugged in. It can't work if the Mac is shut down or is a laptop with its lid closed. A cable is more reliable than Wi-Fi.
+
+**Unlock it after a restart:** open the menu next to the Mac and choose **Unlock after a restart**, then enter the password of that Mac's user. This needs a Mac with Apple silicon, macOS 26 or later, FileVault, and **Remote Login** turned on under **System Settings > General > Sharing**. Remote Login must have been used once, for example with `ssh localhost` in Terminal, and Skiff must have connected after that.
+
+- This only unlocks the disk. Skiff can't connect until someone has logged in on that Mac, for example with Screen Sharing from the other one.
+- The password goes encrypted to the Mac that helps, which hands it on over SSH. It only does that if the other Mac proves with its known key that it's the right one, and says that it is locked. Skiff never saves the password.
+
 ## Privacy
 
 Your screen, clicks, typing, terminal, copied text, sound, files and the websites on your Mac are encrypted between your two devices. Cloudflare can't read them, even when they pass through its relay.
@@ -132,10 +144,10 @@ Every device has its own key, and each Mac keeps its own list of the devices it 
 
 ## Limits
 
-- **The Mac must be awake.** While **Allow This Mac to Be Controlled** is on, Skiff keeps the Mac awake if it is plugged in or a device is connected. On battery with no device connected, it can fall asleep. Closing the lid may put it to sleep at any time.
-- **After a restart, someone must unlock the Mac in person.** FileVault, the Mac's disk encryption, keeps macOS locked until then.
+- **The Mac must be awake.** While **Allow This Mac to Be Controlled** is on, Skiff keeps the Mac awake if it is plugged in or a device is connected. On battery with no device connected, it can fall asleep. Closing the lid may put it to sleep at any time. [Another Mac may be able to wake it.](#wake-or-unlock-a-mac-through-another-one)
+- **After a restart, someone must log in on the Mac** before Skiff can connect. FileVault, the Mac's disk encryption, keeps macOS locked until then. Another Mac can [unlock the disk](#wake-or-unlock-a-mac-through-another-one) from afar, but not log in.
 - **Only one device can control a Mac at a time.**
-- **Files go one after another.** On Android, if you leave the app, the remaining files wait until you come back.
+- **Files go one after another.** On Android, if you leave the app for longer than Skiff stays connected, the remaining files wait until you come back.
 - **Folders have to be compressed first** before you can send or get them.
 - **Only Android can get files from the Mac and open its websites.** Websites there can't use the camera, choose files to upload or save downloads.
 - **You can have up to 20 devices** in an account.

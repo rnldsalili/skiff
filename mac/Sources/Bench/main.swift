@@ -1,4 +1,4 @@
-// Usage: Bench <kbps> <round trip ms> <loss %> [builtin] [bulk: a download at the same time, or flood: one that holds nothing back], or Bench host, control or devices
+// Usage: Bench <kbps> <round trip ms> <loss %> [builtin] [bulk: a download at the same time, or flood: one that holds nothing back], or Bench host, control, devices or rescue
 import AppKit
 import SkiffCore
 import WebRTC
@@ -8,6 +8,7 @@ let arguments = CommandLine.arguments
 if arguments.count > 4 {
   if arguments[1] == "host" { runDemoHost(url: arguments[2], setup: arguments[3], folder: URL(filePath: arguments[4])) }
   if arguments[1] == "devices" { await runDevices(url: arguments[2], setup: arguments[3], folder: URL(filePath: arguments[4])) }
+  if arguments[1] == "rescue" { await runRescue(url: arguments[2], setup: arguments[3], folder: URL(filePath: arguments[4]), ssh: arguments.count > 6 ? (Int(arguments[5])!, try String(contentsOfFile: arguments[6], encoding: .utf8)) : nil) }
   if arguments[1] == "control" { await runControl(code: arguments[2], folder: URL(filePath: arguments[3]), hostFolder: URL(filePath: arguments[4]), hold: arguments.contains("hold")) }
 }
 let kbps = Double(arguments[1])!, roundTrip = Double(arguments[2])!, loss = Double(arguments[3])! / 100

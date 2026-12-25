@@ -49,6 +49,11 @@ import androidx.compose.ui.unit.dp
 /** Everything the list of devices can ask for. */
 interface Actions {
     fun connect(device: Device)
+    /** The Mac that could wake or unlock this one, if any. */
+    fun helper(device: Device): Device?
+    fun wake(device: Device)
+    fun canUnlock(device: Device): Boolean
+    fun askToUnlock(device: Device)
     fun approve(device: Device)
     fun decline(device: Device)
     fun rename(device: Device, name: String)
@@ -76,6 +81,7 @@ fun DeviceList(fleet: Fleet, self: String, isPublished: Boolean, actions: Action
             device.seen > 0 -> "Last seen ${DateUtils.getRelativeTimeSpanString(device.seen, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString().replaceFirstChar(Char::lowercase)}"
             else -> "Offline"
         }
+        val helper = if (device.isMac && device.id != self && isTrusted && fleet.isOnline && !device.online) actions.helper(device) else null
         val isUsed = status.startsWith("In use")
         val dot = if (device.id == self || !fleet.isOnline) null else if (!isTrusted || isUsed) STALE else if (device.online && (device.host || !device.isMac)) FRESH else DOCK_QUIET
         Paper {
@@ -93,8 +99,9 @@ fun DeviceList(fleet: Fleet, self: String, isPublished: Boolean, actions: Action
                     device.id == self || !fleet.isOnline -> {}
                     !isTrusted -> SmallButton("Approve", "Approve ${device.name}") { asked = Question.Approve(device) }
                     device.isMac && device.isReady -> if (isUsed) SmallButton("Take over", "Take over ${device.name}") { actions.connect(device) } else SmallButton("Connect", "Connect to ${device.name}") { actions.connect(device) }
+                    helper != null -> SmallButton("Wake", "Wake ${device.name}") { actions.wake(device) }
                 }
-                Menu(device, fleet.isOnline, isSelf = device.id == self, isPublished, actions::lookForUpdate) { asked = it }
+                Menu(device, fleet.isOnline, isSelf = device.id == self, isPublished, actions::lookForUpdate, if (helper != null && actions.canUnlock(device)) { { actions.askToUnlock(device) } } else null) { asked = it }
             }
         }
     }
@@ -147,7 +154,7 @@ private sealed class Question(val device: Device) {
 }
 
 @Composable
-private fun Menu(device: Device, isOnline: Boolean, isSelf: Boolean, isPublished: Boolean, onUpdate: () -> Unit, onAsk: (Question) -> Unit) {
+private fun Menu(device: Device, isOnline: Boolean, isSelf: Boolean, isPublished: Boolean, onUpdate: () -> Unit, onUnlock: (() -> Unit)?, onAsk: (Question) -> Unit) {
     var isOpen by remember { mutableStateOf(false) }
     val here = LocalContext.current.here
     @Composable fun item(text: String, needsLine: Boolean, action: () -> Unit) =
@@ -155,6 +162,7 @@ private fun Menu(device: Device, isOnline: Boolean, isSelf: Boolean, isPublished
     Box {
         IconButton({ isOpen = true }) { Icon(painterResource(R.drawable.dots), "More for ${device.name}", tint = LocalContentColor.current) }
         DropdownMenu(isOpen, { isOpen = false }) {
+            if (onUnlock != null) item("Unlock after a restart", true, onUnlock)
             item("Rename", true) { onAsk(Question.Rename(device)) }
             if (!isSelf) item("Remove", true) { onAsk(Question.Remove(device)) }
             else {
@@ -203,8 +211,11 @@ fun Dialog(title: String, action: String, onAction: () -> Unit, onDone: () -> Un
 fun SailField(text: String, label: String, onDone: () -> Unit, capitals: KeyboardCapitalization = KeyboardCapitalization.None, onChange: (String) -> Unit) = TextField(
     text, onChange, Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true, shape = RoundedCornerShape(16.dp),
     keyboardOptions = KeyboardOptions(capitalization = capitals, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { onDone() }),
-    colors = TextFieldDefaults.colors(
-        focusedTextColor = INK, unfocusedTextColor = INK, focusedContainerColor = SAIL, unfocusedContainerColor = SAIL, cursorColor = HULL,
-        focusedLabelColor = INK, unfocusedLabelColor = INK, focusedIndicatorColor = Transparent, unfocusedIndicatorColor = Transparent,
-    ),
+    colors = sailColors(),
+)
+
+@Composable
+fun sailColors() = TextFieldDefaults.colors(
+    focusedTextColor = INK, unfocusedTextColor = INK, focusedContainerColor = SAIL, unfocusedContainerColor = SAIL, cursorColor = HULL,
+    focusedLabelColor = INK, unfocusedLabelColor = INK, focusedIndicatorColor = Transparent, unfocusedIndicatorColor = Transparent,
 )

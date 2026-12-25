@@ -101,6 +101,14 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     var hasSound by mutableStateOf(false); private set
     /** Null if the Mac's Skiff is too old to send alerts. */
     var alertKey by mutableStateOf<String?>(null); private set
+    /** False if the Mac's Skiff is too old to stop the picture and to end this by itself. */
+    var canStay by mutableStateOf(false); private set
+    /** While the user is in another app. */
+    var isAway by mutableStateOf(false); private set
+    /** The connection had ended while the user was in another app. */
+    var isBack = false
+    /** What another Mac needs to wake or unlock this one. */
+    var onCard: (RescueCard) -> Unit = {}
     var hasAlerts by mutableStateOf(Alerts.isOn(context, mac.id)); private set
     private var isTurningAlertsOn = false
     private var picked: Long? = null
@@ -162,6 +170,8 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             macFiles.lost()
             web.lost()
             showing?.let { if (it.isSending) { it.isSending = false; note = Writing.LOST } }
+            canStay = false
+            if (isAway) main.post { onEnd(this, "lost") } // nobody is there to see it come back
             return
         }
         if (note == LIMITED) note = null
@@ -186,12 +196,15 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             "clip" -> if (wantsClipboard) { wantsClipboard = false; keep(message.optString("s"), message.optBoolean("on")) }
             "terminals" -> list(message.optJSONArray("d").objects().map { Shell(it.getInt("n"), it.optString("s"), it.optString("b").ifEmpty { null }, it.optBoolean("on")) })
             "can" -> {
-                abilities = message.optJSONArray("m")?.let { all -> (0 until all.length()).map(all::optString).toSet() }.orEmpty()
+                abilities = message.optJSONArray("m")?.strings().orEmpty().toSet()
                 if ("browse" in abilities) macFiles.connected()
                 if ("web" in abilities) web.connected()
+                canStay = "away" in abilities
+                if (canStay && isBack && Stay.isNews(context)) note = "Skiff can stay connected while you use other apps. Turn that on under More."
             }
             "typed" -> writing.confirmed(message.optInt("c"), message.optBoolean("on"))
             "still" -> gotStill(message)
+            "card" -> onCard(RescueCard(message.optString("s"), message.optString("b")))
             "alerts" -> {
                 alertKey = message.optString("s")
                 if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
@@ -369,7 +382,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     }
 
     private fun watch() {
-        val seen = AlertPlace(mac.id, shell).takeIf { inTerminal && status == Link.Status.Connected }
+        val seen = AlertPlace(mac.id, shell).takeIf { inTerminal && !isAway && status == Link.Status.Connected }
         Alerts.watching = seen
         if (seen != null) Alerts.clear(context, seen)
     }
@@ -441,14 +454,35 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         }
     }
 
+    /** The Mac sends no picture, counts no terminal as seen and ends this itself some time after [seconds]. */
+    fun leave(seconds: Int) {
+        toTerminal("away") { put("on", true).put("n", seconds) }
+        request++ // what is still on its way belongs to nobody
+        isAway = true
+        link.isAway = true
+        watch()
+    }
+
+    fun comeBack() {
+        toTerminal("away") { put("on", false) }
+        isAway = false
+        link.isAway = false
+        watch()
+        if (inTerminal) attachTerminal() else toTerminal("terminal") { put("on", false) } // the last one may have been closed meanwhile
+    }
+
+    fun hurry() = link.hurry()
+
     fun showTerminal(on: Boolean, number: Int? = null) {
         inTerminal = on
         if (number != null) shell = number
+        if (isAway) return
         watch()
         if (on) attachTerminal() else toTerminal("terminal") { put("on", false) }
     }
 
     private fun attachTerminal(number: Int? = shell) {
+        if (isAway) { shell = number; return }
         val (cols, rows) = terminalSize ?: return
         request++
         asked = number
