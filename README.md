@@ -23,7 +23,7 @@ A small service on your own Cloudflare account helps your devices find each othe
 - A Mac running macOS 15 or later
 - An Android phone or tablet running Android 11 or later (64-bit ARM), or a second Mac
 - [Xcode](https://developer.apple.com/xcode/), [Android Studio](https://developer.android.com/studio) and [Node.js](https://nodejs.org) on the Mac you set up first
-- A [Cloudflare](https://www.cloudflare.com) account, which helps your devices find each other
+- A [Cloudflare](https://www.cloudflare.com) account
 
 ### 1. Install Skiff
 
@@ -162,8 +162,6 @@ What people using your Skiff should know:
 | `mac/` | The Mac app, in Swift. The same app can control a Mac, be controlled, or both. |
 | `android/` | The Android app for phones, tablets and desktop windows, in Kotlin and Jetpack Compose. |
 | `worker/` | The Cloudflare Worker. It keeps the list of devices, introduces them to each other and serves the web pages. |
-
-Once the Worker introduces two devices, they talk directly, or through Cloudflare's relay when a network blocks direct connections.
 
 ### Test
 
