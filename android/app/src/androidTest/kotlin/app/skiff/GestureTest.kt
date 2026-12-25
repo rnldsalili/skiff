@@ -85,6 +85,19 @@ class GestureTest {
         assertEquals(listOf(1, 1, 2, 2), sent.map { it.getInt("c") })
     }
 
+    @Test fun onlyATapMayLandOnAButtonNextToIt() {
+        view.isSmart = true
+        touch(listOf(500 to 500))
+        assertEquals(listOf("aim", "down", "up"), types)
+        assertTrue(sent[1].getBoolean("on"))
+        assertEquals(sent[0].getDouble("x"), sent[1].getDouble("x"), 0.0)
+        phone.runOnMainSync { view.landed(sent[1].getInt("n"), 20f, 30f) }
+        assertEquals(20f, view.camera.pointerX, 0f)
+        sent.clear()
+        touch(*path(500 to 500, dx = 200, dy = 0), holdMs = 600)
+        assertEquals("down", types[1]); assertTrue("a drag starts exactly where it is", !sent[1].has("on"))
+    }
+
     @Test fun holdingThenMovingDrags() {
         touch(*path(500 to 500, dx = 200, dy = 0), holdMs = 600)
         assertEquals("down", types.first()); assertEquals("up", types.last()); assertTrue("move" in types)

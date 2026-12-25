@@ -16,7 +16,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   var onEnd: (End, _ wasConnected: Bool) -> Void = { _, _ in }
 
   private let signal: (Signal) -> Void
-  private let terminals: Terminals, alerts: Alerts, stills: Stills, rescue: Rescue, desk: Desk
+  private let terminals: Terminals, alerts: Alerts, stills: Stills, rescue: Rescue
+  private var desk: Desk
   private let pacer = Pacer(), input = Input(), files: FileReceiver
   private let flow = Flow()
   private let pipes = OSAllocatedUnfairLock<[String: Pipe]?>(uncheckedState: nil) // nil while the other device may not open any
@@ -26,6 +27,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private var peer: RTCPeerConnection!, uplink: Uplink!, line: TerminalLine!
   private var channels: [String: RTCDataChannel] = [:]
   private var screen: Screen?, sound: Sound?
+  private var phoneDisplay: PhoneDisplay?
+  private let touch: Touch
   private var displayAwake: Assertion?, awayLimit: DispatchWorkItem?
   private let heard = OSAllocatedUnfairLock(initialState: Date())
   private let shown = OSAllocatedUnfairLock<Display?>(initialState: nil) // set on the main thread, read by the input queue
@@ -40,6 +43,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     let source = factory.videoSource(forScreenCast: true)
     feed = ScreenFeed(output: source, pacer: pacer)
     files = FileReceiver(folder: desk.downloads)
+    touch = Touch(outline: desk.outline)
     super.init()
     input.post = desk.post
 
@@ -58,6 +62,14 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     channels.values.forEach { $0.delegate = self }
     line = TerminalLine(terminals) { [weak shell = channels["terminal"]] in shell.map { $0.readyState == .open && $0.bufferedAmount > 65_536 } ?? false }
       send: { [weak shell = channels["terminal"]] in shell?.sendData(RTCDataBuffer(data: $0, isBinary: $1)) }
+    touch.onLanding = { [weak self] point, number in
+      if let at = self?.shown.withLock({ $0 })?.local(point) { self?.say(Message(t: "hit", n: number, x: at.x, y: at.y)) }
+    }
+    touch.onText = { [weak self] place, isTapped in
+      guard let self, let display = shown.withLock({ $0 }), display.frame.intersects(place) else { return }
+      let area = display.local(place)
+      say(Message(t: "caret", x: area.minX, y: area.minY, w: area.width, h: area.height, on: isTapped))
+    }
     files.reply = { [weak shell = channels["files"]] in _ = shell?.sendData(RTCDataBuffer(data: $0, isBinary: false)) }
   }
 
@@ -95,7 +107,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       say(Message(t: "bye", s: why.rawValue))
       signal(Signal(k: "bye", s: id, why: why.rawValue))
     }
-    MainActor.assumeIsolated { screen?.stop() }
+    MainActor.assumeIsolated { screen?.stop(); phoneDisplay?.close() }
+    touch.set(false)
     sound?.stop()
     feed.stop()
     files.drop()
@@ -131,6 +144,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     say(Message(t: "can", m: ["typed", "still", "away"] + Pipe.labels))
     rescue.card(for: controller.id) { [weak self] in self?.say(Message(t: "card", b: $1, s: $0)) }
     terminals.listen { [weak self] in self?.say(Message(t: "terminals", d: $0)) }
+    // Whoever doesn't know these never asks for them.
+    if PhoneDisplay.isPossible { say(Message(t: "shape", on: false)) }
+    say(Message(t: "touch"))
     onConnected()
   }
 
@@ -155,11 +171,37 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     guard let demo = desk.demo else { return MainActor.assumeIsolated { screen?.choose(id) } }
     guard let display = Display.pick(id, from: demo.displays) else { return }
     show(display, of: demo.displays)
-    demo.start(display.id) { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
+    demo.start(display) { [feed] image, scale, dirty in feed.show(image, scale: scale, dirty: dirty) }
   }
+
+  /// Main thread. Nil takes the display away again.
+  private func shape(_ size: CGSize?) {
+    guard !isClosed, isConnected else { return }
+    if var demo = desk.demo {
+      demo.displays.removeAll { $0.id == Self.demoDisplay }
+      if let size { demo.displays.insert(Display(id: Self.demoDisplay, name: "Skiff Display", frame: CGRect(origin: CGPoint(x: 4000, y: 0), size: size), scale: 2), at: 0) }
+      desk.demo = demo
+      say(Message(t: "shape", on: size != nil))
+      return choose(nil)
+    }
+    MainActor.assumeIsolated {
+      if phoneDisplay == nil {
+        phoneDisplay = PhoneDisplay(frontApp: desk.frontApp) { [weak self] isOn, hasFailed in
+          self?.say(Message(t: "shape", on: isOn))
+          if hasFailed { self?.note("Your Mac couldn’t add a display in this shape. Try again.") }
+        } onShow: { [weak self] in self?.choose($0) }
+      }
+      phoneDisplay?.set(size)
+    }
+  }
+  private static let demoDisplay = 1000
+
+  /// The display goes with Skiff, but the windows on it would keep its size.
+  func willQuit() { MainActor.assumeIsolated { phoneDisplay?.closeNow() } }
 
   /// Main thread.
   private func show(_ display: Display, of all: [Display]) {
+    MainActor.assumeIsolated { phoneDisplay?.isInSight = display.id == phoneDisplay?.id }
     shown.withLock { $0 = display }
     let cursor = display.local(CGEvent(source: nil)?.location ?? .zero)
     say(Message(t: "displays", n: display.id, d: all.map { .init(n: $0.id, s: $0.name, w: $0.frame.width, h: $0.frame.height) }))
@@ -214,9 +256,17 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     func cells(_ size: Double?, _ usual: Double) -> Int { Int(min(max(size ?? usual, 0), 1000)) }
     if ["down", "up", "scroll", "text", "key", "code"].contains(m.t) { feed.expectChange() }
     if ["move", "down", "up", "scroll", "text", "key", "code"].contains(m.t) { flow.makeRoom() }
+    if ["text", "key", "code"].contains(m.t) { touch.typed() }
     switch m.t {
     case "move": input.move(to: point, number: m.n)
-    case "down", "up": input.button(m.b, isDown: m.t == "down", at: point, clicks: m.c ?? 1, modifiers: m.m ?? [], number: m.n)
+    case "down", "up":
+      let isDown = m.t == "down", spot = isDown ? touch.down(at: point, isTap: m.on == true, clicks: m.c ?? 1, number: m.n ?? 0) : touch.up(at: point)
+      input.button(m.b, isDown: isDown, at: spot, clicks: m.c ?? 1, modifiers: m.m ?? [], number: m.n)
+    case "aim": touch.aim(at: point, reach: m.w ?? 0)
+    case "touch": touch.set(m.on == true)
+    case "shape":
+      let size = m.on == true ? PhoneDisplay.size(m.w, m.h) : nil
+      if size != nil || m.on != true { DispatchQueue.main.async { [weak self] in self?.shape(size) } }
     case "scroll": input.scroll(dx: m.x ?? 0, dy: m.y ?? 0)
     case "text": input.type(m.s ?? "")
     case "key": input.key(m.s ?? "", modifiers: m.m ?? [])

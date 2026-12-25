@@ -73,6 +73,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -84,6 +85,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -97,6 +99,17 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
     var hasMore by remember { mutableStateOf(false) }
     val seen = LocalContext.current.getSharedPreferences("hints", 0)
     var hasHints by remember { mutableStateOf(!seen.contains("gestures")) }
+    var screenSize by remember { mutableStateOf(IntSize.Zero) }
+    val window = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current.density
+    val isTyping = WindowInsets.isImeVisible
+    // The keyboard comes and goes too often to follow it, and while the device turns, its sizes change several times.
+    LaunchedEffect(screenSize, dockHeight, isTyping, session.inTerminal, session.isShaped) {
+        if (session.isShaped != true || isTyping || session.inTerminal) return@LaunchedEffect
+        delay(800)
+        session.setRoom(Shape.of(screenSize.width, screenSize.height - dockHeight, minOf(window.width, window.height), density))
+    }
+    LaunchedEffect(isTyping) { if (!isTyping) session.screen.forgetText() }
     val hasTabs = session.shells.isNotEmpty() && !(isShort() && WindowInsets.isImeVisible)
     val aboveDock = Modifier.padding(bottom = with(LocalDensity.current) { dockHeight.toDp() })
     val isConnected = session.status == Link.Status.Connected
@@ -109,7 +122,8 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
     Box(Modifier.fillMaxSize().background(if (session.inTerminal) TERMINAL else Color.Black)) {
         // Without a layer of its own, every move of the pointer draws the buttons again.
         // Without the exclusion, moving the pointer in from the edge counts as Back, which ends the session.
-        AndroidView({ session.screen }, Modifier.fillMaxSize().graphicsLayer().then(if (session.hasPicture && !session.inTerminal) Modifier.systemGestureExclusion() else Modifier))
+        // A display of this shape has its menu bar at the edge, where the camera would hide a part of it.
+        AndroidView({ session.screen }, Modifier.fillMaxSize().then(if (session.isShaped == true) Modifier.windowInsetsPadding(WindowInsets.displayCutout) else Modifier).onSizeChanged { screenSize = it }.graphicsLayer().then(if (session.hasPicture && !session.inTerminal) Modifier.systemGestureExclusion() else Modifier))
         AndroidView({ session.typing }, Modifier.size(1.dp))
         if (session.inTerminal) {
             key(session.terminal) { AndroidView({ session.terminal }, Modifier.fillMaxSize().background(TERMINAL).windowInsetsPadding(WindowInsets.displayCutout).then(aboveDock)
@@ -390,6 +404,8 @@ private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> U
             if (session.web.isAvailable) Item(R.drawable.globe, "Website on the Mac", "Opens an address such as localhost:5173 here", then { session.typing.close(); session.web.show() })
             Item(R.drawable.sound, if (session.hasSound) "Turn sound off" else "Turn sound on", if (session.hasSound) "Stops playing the Mac's sound here" else "Plays the Mac's sound here", then(session::toggleSound))
             if (session.alertKey != null) Item(R.drawable.bell, if (session.hasAlerts) "Turn alerts off" else "Turn alerts on", "For the terminal, when a long command ends or a program needs you", then(onAlerts))
+            if (session.isShaped != null) Item(R.drawable.phone, if (session.isShaped == true) "Turn ${LocalContext.current.here} display off" else "Use a ${LocalContext.current.here} display", "An extra Mac display in the shape of this screen, with bigger text", then(session::toggleShape))
+            if (session.isSmart != null) Item(R.drawable.hand, if (session.isSmart == true) "Turn smart touch off" else "Turn smart touch on", "Taps find the button next to them, and the keyboard opens in text fields", then(session::toggleSmart))
             if (session.displays.size > 1) {
                 Title("Choose a display")
                 for (display in session.displays) Choice(display.name, display.number == session.display, then { session.show(display.number) })

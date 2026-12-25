@@ -81,7 +81,27 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         removeCallbacks(ask); ask.run()
     }
 
-    fun setCovered(pixels: Int) { camera.setCovered(pixels.toFloat()); changed() }
+    fun setCovered(pixels: Int) {
+        camera.setCovered(pixels.toFloat())
+        caret?.let(camera::reveal)
+        changed()
+    }
+
+    private var caret: Area? = null // where text goes, while the user types
+    fun follow(text: Area) { caret = text; camera.reveal(text); changed() }
+    fun forgetText() { caret = null }
+
+    /** Whether the Mac may move a finger's tap to the button right next to it. */
+    var isSmart = false
+    private val reach get() = 8 * resources.displayMetrics.density / camera.scale
+
+    /** The Mac moved the click with this [number]. By now the finger may have gone on. */
+    fun landed(number: Int, x: Float, y: Float) {
+        if (number != this.number - 1) return
+        camera.placePointer(x, y)
+        changed()
+    }
+
     fun show(area: Area) { camera.show(area); changed(); sendMove() }
     fun showAll() { camera.showAll(); changed() }
 
@@ -173,7 +193,11 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
                 downAt = event.eventTime
                 startX = x; startY = y
                 flingX = 0f; flingY = 0f
-                if (!isSwipe) { pointer.visibility = VISIBLE; postDelayed(hold, 400) }
+                if (!isSwipe) {
+                    pointer.visibility = VISIBLE
+                    postDelayed(hold, 400)
+                    if (isSmart) send("control", JSONObject().put("t", "aim").put("x", camera.pointerX).put("y", camera.pointerY).put("w", reach)) // now, so that the tap has no need to wait
+                }
             }
             MotionEvent.ACTION_POINTER_DOWN -> if (mode == Mode.Press || mode == Mode.Move) {
                 removeCallbacks(hold)
@@ -189,7 +213,7 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
                     Mode.Press -> if (isTap) {
                         taps = if (downAt - lastTapAt < 300) taps + 1 else 1
                         lastTapAt = event.eventTime
-                        button("down", "left", taps); button("up", "left", taps)
+                        button("down", "left", taps, isTap = isSmart); button("up", "left", taps)
                     }
                     Mode.TwoFingers -> if (isTap) { button("down", "right", 1); button("up", "right", 1) }
                     Mode.Scroll -> Choreographer.getInstance().postFrameCallback(fling)
@@ -219,6 +243,7 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
             Mode.Move, Mode.Drag -> {
                 val speed = hypot(dx, dy) / (time - lastTime).coerceAtLeast(1) / resources.displayMetrics.density
                 val gain = (0.6f + speed * 0.7f).coerceAtMost(2.2f)
+                caret = null
                 camera.movePointer(dx * gain, dy * gain)
                 changed()
                 sendMove()
@@ -285,8 +310,8 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         val early = movedAt + 4 - SystemClock.uptimeMillis()
         if (early > 0) postDelayed(move, early) else move.run()
     }
-    private fun button(type: String, name: String, clicks: Int, held: List<String> = emptyList()) =
-        send("control", at(type).put("b", name).put("c", clicks).put("m", JSONArray(held)))
+    private fun button(type: String, name: String, clicks: Int, held: List<String> = emptyList(), isTap: Boolean = false) =
+        send("control", at(type).put("b", name).put("c", clicks).put("m", JSONArray(held)).apply { if (isTap) put("on", true) })
     private fun scroll(dx: Float, dy: Float) = wheel(dx / camera.scale, dy / camera.scale)
     private fun wheel(x: Float, y: Float) = send("control", JSONObject().put("t", "scroll").put("x", x).put("y", y))
 

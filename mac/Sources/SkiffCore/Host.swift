@@ -64,8 +64,8 @@ extension RTCStatisticsReport {
 /// Tests put stand-ins here, so they never touch the real things.
 public struct Desk {
   public struct Demo {
-    public let displays: [Display], start: (_ display: Int, @escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void
-    public init(displays: [Display], start: @escaping (_ display: Int, @escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void) { (self.displays, self.start) = (displays, start) }
+    public var displays: [Display], start: (_ display: Display, @escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void
+    public init(displays: [Display], start: @escaping (_ display: Display, @escaping (CVPixelBuffer, Double, [CGRect]?) -> Void) -> Void) { (self.displays, self.start) = (displays, start) }
   }
 
   public var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
@@ -77,6 +77,9 @@ public struct Desk {
   /// ⌃⌘Q. Looking up the key needs the main thread, so this must not run on it.
   public var lock: () -> Void = { DispatchQueue.global().async { Input().key("q", modifiers: ["cmd", "ctrl"]) } }
   public var mission: () -> Void = { NSWorkspace.shared.open(URL(filePath: "/System/Applications/Mission Control.app")) }
+  public var outline: Outline = SystemOutline()
+  /// The app that the user is in, whose window goes along to the phone's display.
+  public var frontApp: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }
   public var demo: Demo?
   public var neighborhood = Neighborhood()
   public init() {}
@@ -144,6 +147,8 @@ public final class SkiffHost {
   }
 
   public func disconnect() { session?.end(.ended) }
+
+  public func willQuit() { session?.willQuit() }
 
   private func report() {
     onState(!isAllowed ? .off : session?.isConnected == true ? .connected(session!.controller.name) : fleet.isCurrent ? .waiting : .offline)
