@@ -84,7 +84,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onClose: () -> Unit) {
+fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onClose: () -> Unit) {
     var dockHeight by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(false) }
     val seen = LocalContext.current.getSharedPreferences("hints", 0)
@@ -132,7 +132,7 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
         }
         if (hasHints && session.hasPicture && !session.inTerminal) Hints(aboveDock) { hasHints = false; seen.edit().putBoolean("gestures", true).apply() }
     }
-    if (hasMore) More(session, others, onSwitch, onPickFiles, { hasHints = true }) { hasMore = false }
+    if (hasMore) More(session, others, onSwitch, onPickFiles, onAlerts, { hasHints = true }) { hasMore = false }
 }
 
 @Composable
@@ -316,7 +316,7 @@ private fun Stats(session: Session, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onHints: () -> Unit, onDone: () -> Unit) {
+private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onHints: () -> Unit, onDone: () -> Unit) {
     ModalBottomSheet(onDone, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 12.dp).padding(bottom = 16.dp)) {
             Text(session.mac.name, Modifier.padding(horizontal = 12.dp, vertical = 6.dp).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
@@ -325,6 +325,7 @@ private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> U
             Item(R.drawable.clip_get, "Get clipboard", "Puts what you copied on the Mac here", then(session::askForClipboard))
             Item(R.drawable.file, "Send files", "They go to the Downloads folder on the Mac", then(onPickFiles))
             Item(R.drawable.sound, if (session.hasSound) "Turn sound off" else "Turn sound on", if (session.hasSound) "Stops playing the Mac's sound here" else "Plays the Mac's sound here", then(session::toggleSound))
+            if (session.alertKey != null) Item(R.drawable.bell, if (session.hasAlerts) "Turn alerts off" else "Turn alerts on", "For the terminal, when a long command ends or a program needs you", then(onAlerts))
             if (session.displays.size > 1) {
                 Title("Choose a display")
                 for (display in session.displays) Choice(display.name, display.number == session.display, then { session.show(display.number) })

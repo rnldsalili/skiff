@@ -1,5 +1,6 @@
 package app.skiff
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -73,8 +74,10 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private var approved by mutableStateOf<String?>(null)
     private var resume: String? = null
     private var paired: String? = null
+    private var alerted: String? = null // the Mac whose alert was tapped
     private val isPublished = BuildConfig.SERVER.isNotEmpty()
     private val files = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) deliver(Shared(it, null, isAgreed = true)) }
+    private val mayNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isAllowed -> if (isAllowed) toggleAlerts() else session?.note = NO_ALERTS }
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -83,7 +86,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         keepOthersOut()
         if (me.isMember) fleet = Fleet(me, this)
         val isOld = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0 // the list of recent apps hands over again what was shared long ago
-        if (state == null && !isOld) Shared.from(intent)?.let(::deliver)
+        if (state == null && !isOld) arrived(intent)
         setContent { SkiffTheme { Screen() } }
     }
 
@@ -95,7 +98,18 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        Shared.from(intent)?.let(::deliver)
+        arrived(intent)
+    }
+
+    private fun arrived(intent: Intent) {
+        Alerts.tapped(intent)?.let(::openTerminal) ?: Shared.from(intent)?.let(::deliver)
+    }
+
+    private fun openTerminal(mac: String) {
+        if (session?.mac?.id == mac) { session?.showTerminal(true); return }
+        if (session != null) end()
+        alerted = mac
+        if (fleet?.isOnline == true) onList()
     }
 
     /** Android 11 can't hide what covers Skiff. */
@@ -124,7 +138,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         updates.check()
         fleet?.open()
         lookForSignIn()
-        resume?.let { connect(it, take = false) }
+        if (alerted == null) resume?.let { connect(it, take = false) }
     }
 
     /** Holding a connection in the background would drain the battery and keep the Mac open to this phone. */
@@ -137,13 +151,14 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         main.removeCallbacksAndMessages(null)
     }
 
-    private fun connect(mac: String, take: Boolean, key: PrivateKey? = null) {
+    private fun connect(mac: String, take: Boolean, key: PrivateKey? = null, inTerminal: Boolean = false) {
         val fleet = fleet ?: return
         val device = fleet.find(mac)?.takeIf { it.id in fleet.trusted } ?: return
-        if (key == null) return withKey { connect(mac, take, it) }
+        if (key == null) return withKey { connect(mac, take, it, inTerminal) }
         end()
         immersive(true)
         session = Session(this, fleet, device, key, take, ::ended).also { it.note = note }
+        if (inTerminal) session?.showTerminal(true)
         if (take || shared?.isAgreed == true) sendShared()
     }
 
@@ -195,11 +210,14 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
 
     override fun onList() {
         val fleet = fleet ?: return
+        Alerts.keepOnly(this, fleet.trusted)
         if (session != null) return
         val ready = fleet.macs.filter { it.isReady && it.id in fleet.trusted }
-        val new = paired
+        val new = alerted ?: paired ?: return
+        val inTerminal = alerted != null
+        alerted = null
         paired = null
-        if (new != null && ready.any { it.id == new }) connect(new, take = false)
+        if (ready.any { it.id == new }) connect(new, take = false, inTerminal = inTerminal)
     }
 
     override fun onAdded(name: String) = Toast.makeText(this, "“$name” is now one of your devices.", Toast.LENGTH_LONG).show()
@@ -219,8 +237,19 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         isSigningIn = false
         approved = null
         shared = null
+        Alerts.keepOnly(this, emptySet())
         me.forget()
         vault.forget()
+    }
+
+    private fun toggleAlerts() {
+        val session = session ?: return
+        when {
+            session.hasAlerts -> session.turnAlertsOff()
+            Alerts.areAllowed(this) -> session.turnAlertsOn()
+            Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED -> mayNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else -> session.note = NO_ALERTS
+        }
     }
 
     private fun withKey(mayAsk: Boolean = true, then: (PrivateKey) -> Unit) {
@@ -363,7 +392,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         when {
             session != null -> key(session) { SessionScreen(
                 session, fleet?.macs.orEmpty().filter { it.id != session.mac.id && it.isReady && it.id in fleet!!.trusted },
-                onSwitch = { connect(it.id, take = true, session.key) }, onPickFiles = { files.launch("*/*") }, onClose = ::end,
+                onSwitch = { connect(it.id, take = true, session.key) }, onPickFiles = { files.launch("*/*") }, onAlerts = ::toggleAlerts, onClose = ::end,
             ) }
             isPairing -> Sea("Pairing…", null, Boat.Sailing) {}
             isSigningIn -> SigningIn()
@@ -460,4 +489,6 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
             }
         }
     }
+
+    private companion object { const val NO_ALERTS = "Android doesn't let Skiff show alerts. Allow notifications for Skiff in Android's settings, then try again." }
 }

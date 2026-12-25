@@ -7,6 +7,18 @@ final class Terminal {
   private var master: Int32 = -1, reader: DispatchSourceRead?
   private var recent = Data()
   private var send: ((Data) -> Void)?
+  private var missed: (alert: Alert, at: Date)?
+  private(set) lazy var watcher = Watcher(queue: queue)
+  /// Called on the terminal's own queue, and only while nobody looks at the terminal.
+  var onAlert: (Alert) -> Void = { _ in }
+
+  init() {
+    watcher.answer = { [weak self] in self?.write($0) }
+    watcher.onAlert = { [weak self] alert in
+      guard let self else { return }
+      if send == nil { onAlert(alert) } else { missed = (alert, Date()) }
+    }
+  }
 
   /// `send` may block. That pauses the shell instead of filling memory when the link is slow.
   func attach(cols: Int, rows: Int, send: @escaping (Data) -> Void) {
@@ -14,11 +26,18 @@ final class Terminal {
       if master < 0 { launch() }
       resizeNow(cols, rows)
       if !recent.isEmpty { send(recent) }
-      self.send = send
+      (self.send, missed) = (send, nil)
     }
   }
 
-  func detach() { queue.async { self.send = nil } }
+  /// If the connection was lost, `heard` says when the other device last gave a sign of life. It can't have seen what came later.
+  func detach(heard: Date? = nil) {
+    queue.async { [self] in
+      if send != nil, let heard, let missed, missed.at > heard { onAlert(missed.alert) }
+      (send, missed) = (nil, nil)
+    }
+  }
+
   func resize(cols: Int, rows: Int) { queue.async { self.resizeNow(cols, rows) } }
 
   func write(_ data: Data) {
@@ -64,6 +83,7 @@ final class Terminal {
     reader.setCancelHandler { [master] in close(master) }
     reader.resume()
     self.reader = reader
+    watcher.start(shell: child, terminal: master)
   }
 
   private func read(_ child: pid_t) {
@@ -77,6 +97,7 @@ final class Terminal {
     }
     guard count > 0 else {
       reader?.cancel(); reader = nil; master = -1
+      watcher.stop()
       var status: Int32 = 0
       waitpid(child, &status, 0)
       send?(Data("\r\n[Shell ended. Reopen the terminal to start a new one.]\r\n".utf8))
@@ -85,5 +106,6 @@ final class Terminal {
     let data = Data(buffer[0..<count])
     recent = (recent + data).suffix(65536)
     send?(data)
+    watcher.read(data)
   }
 }

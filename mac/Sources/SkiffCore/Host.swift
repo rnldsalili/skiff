@@ -88,7 +88,7 @@ public final class SkiffHost {
   public var desk = Desk()
 
   private let fleet: Fleet
-  private let terminal = Terminal()
+  private let terminal = Terminal(), alerts: Alerts
   private var session: Session?
   private var awake: Assertion?
   private var lockLater: DispatchWorkItem?
@@ -96,9 +96,16 @@ public final class SkiffHost {
 
   public init(fleet: Fleet) {
     self.fleet = fleet
+    alerts = Alerts(folder: fleet.folder)
     _ = webRTCSettings
     fleet.toHost = { [weak self] in self?.received(from: $0, $1, ice: $2) }
     fleet.onChange[ObjectIdentifier(self)] = { [weak self] in self?.checkFleet() }
+    terminal.onAlert = { alert in
+      DispatchQueue.main.async { [weak self] in
+        guard let self, isAllowed else { return }
+        alerts.send(alert, from: fleet.name)
+      }
+    }
   }
 
   public func start() {
@@ -127,6 +134,7 @@ public final class SkiffHost {
 
   private func checkFleet() {
     if let session, !fleet.isTrusted(session.controller.id) { session.end(.ended) }
+    alerts.forget { !self.fleet.isTrusted($0) }
     report()
   }
 
@@ -142,7 +150,7 @@ public final class SkiffHost {
       if signal.take != true { return refuse(.busy) }
       session.end(.taken)
     } else { session?.end(.lost) }
-    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminal: terminal, desk: desk) { [fleet] signal in
+    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminal: terminal, alerts: alerts, desk: desk) { [fleet] signal in
       if Thread.isMainThread { fleet.signal(signal, to: device.id) } else { DispatchQueue.main.async { fleet.signal(signal, to: device.id) } }
     }
     new.onConnected = { [weak self, weak new] in

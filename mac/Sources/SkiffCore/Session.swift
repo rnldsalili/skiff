@@ -14,7 +14,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   var onEnd: (End, _ wasConnected: Bool) -> Void = { _, _ in }
 
   private let signal: (Signal) -> Void
-  private let terminal: Terminal, desk: Desk
+  private let terminal: Terminal, alerts: Alerts, desk: Desk
   private let pacer = Pacer(), input = Input(), files: FileReceiver
   private let work = DispatchQueue(label: "app.skiff.input", qos: .userInteractive)
   private let factory: RTCPeerConnectionFactory
@@ -23,14 +23,15 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private var channels: [String: RTCDataChannel] = [:]
   private var screen: Screen?, sound: Sound?
   private var displayAwake: Assertion?
+  private let heard = OSAllocatedUnfairLock(initialState: Date())
   private let shown = OSAllocatedUnfairLock<Display?>(initialState: nil) // set on the main thread, read by the input queue
   private var early: [RTCIceCandidate]? = [] // candidates that arrive before the answer
   private var isClosed = false
   private var isListening = false // only on the work queue
   private static let noConstraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 
-  init(id: String, controller: Fleet.Device, ice: [RTCIceServer], terminal: Terminal, desk: Desk, signal: @escaping (Signal) -> Void) {
-    (self.id, self.controller, self.terminal, self.desk, self.signal) = (id, controller, terminal, desk, signal)
+  init(id: String, controller: Fleet.Device, ice: [RTCIceServer], terminal: Terminal, alerts: Alerts, desk: Desk, signal: @escaping (Signal) -> Void) {
+    (self.id, self.controller, self.terminal, self.alerts, self.desk, self.signal) = (id, controller, terminal, alerts, desk, signal)
     factory = RTCPeerConnectionFactory(encoderFactory: EncoderFactory(pacer: pacer), decoderFactory: nil)
     let source = factory.videoSource(forScreenCast: true)
     feed = ScreenFeed(output: source, pacer: pacer)
@@ -92,7 +93,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     sound?.stop()
     feed.stop()
     files.drop()
-    terminal.detach()
+    terminal.detach(heard: why == .lost ? heard.withLock { $0 } : nil)
     work.async { [input] in input.releaseAll() }
     channels.values.forEach { $0.delegate = nil }
     displayAwake = nil
@@ -116,6 +117,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       if !ControlPermission.isGiven { note("To control your Mac, allow Skiff on it under System Settings > Privacy & Security > \(ControlPermission.name)\(ControlPermission.canBePartial ? ", for all apps" : "").") }
       if !CGPreflightScreenCaptureAccess() { note("To see your Mac’s screen, allow Skiff on it under System Settings > Privacy & Security > Screen & System Audio Recording.") }
     } else { choose(nil) }
+    say(Message(t: "alerts", s: alerts.key, on: alerts.reaches(controller.id)))
     onConnected()
   }
 
@@ -200,6 +202,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     case "getclip": DispatchQueue.main.async { [weak self] in self?.sendClipboard() }
     case "clip": if let text = m.s { DispatchQueue.main.async { [desk] in Clipboard.put(text, on: desk.clipboard) } }
     case "sound": DispatchQueue.main.async { [weak self] in self?.switchSound(m.on == true) }
+    case "alerts":
+      let phone = m.on == true && m.m?.count == 2 ? Alerts.Phone(url: m.s ?? "", key: m.m![0], secret: m.m![1]) : nil
+      DispatchQueue.main.async { [alerts, controller] in alerts.set(phone, for: controller.id) }
     case "bye": DispatchQueue.main.async { [weak self] in self?.end(.closed) }
     default: break
     }
@@ -212,6 +217,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       guard let self else { return }
       if !isListening { DispatchQueue.main.sync { self.opened(); self.isListening = self.isConnected } }
       guard isListening else { return }
+      heard.withLock { $0 = Date() }
       if channel.label == "terminal" { return terminal.write(buffer.data) }
       if channel.label == "files" { return files.take(buffer.data, isBinary: buffer.isBinary) }
       guard let message = try? JSONDecoder().decode(Message.self, from: buffer.data) else { return }

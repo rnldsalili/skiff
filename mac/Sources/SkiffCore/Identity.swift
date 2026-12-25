@@ -62,6 +62,11 @@ func base64url(_ data: Data) -> String {
   data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
 }
 
+func unbase64url(_ text: String) -> Data? {
+  let bare = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/").replacingOccurrences(of: "=", with: "")
+  return Data(base64Encoded: bare + String(repeating: "=", count: (4 - bare.count % 4) % 4))
+}
+
 public struct PairingCode: Equatable {
   let url: String, group: String, inviter: String, secret: String
 

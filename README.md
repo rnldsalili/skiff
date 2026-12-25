@@ -11,6 +11,7 @@ With Skiff you can:
 - copy text between your devices
 - send files to your Mac
 - hear your Mac's sound
+- get an alert on your phone when a long command ends or a coding agent needs you
 
 A small service on your own Cloudflare account helps your devices find each other. After that, they connect directly when they can, and everything you see, type, copy, hear or send is encrypted between them.
 
@@ -98,6 +99,7 @@ Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only se
 
 - **Fit a window to your screen:** tap **Fit window** on Android, or click **Fit Window** in the toolbar on a Mac. It reshapes the Mac's front window to match your screen. Choose it again to put the window back.
 - **Open a terminal:** choose **Terminal** to type commands instead of viewing the screen. Because it only sends text, it stays quick on a slow connection, and keeps running if the connection drops.
+- **Get alerts from the terminal (Android):** choose **More > Turn alerts on**. When you aren't looking at the terminal, your phone or tablet tells you that a command of 10 seconds or more ended, or that a program such as Claude Code is done or needs you. Tap the alert to open that terminal. Alerts need Google Play services, or an app such as [ntfy](https://ntfy.sh).
 - **Copy text:** on Android, choose **More > Send clipboard** or **More > Get clipboard**. On a Mac, click **Send Clipboard** or **Get Clipboard** in the toolbar. Skiff only copies text, and never does it on its own.
 - **Send files:** on Android, choose **More > Send files**, or share files to Skiff from another app. On a Mac, drop files on the window or choose **More > Send Files**. Files arrive in the controlled Mac's `Downloads` folder.
 - **Hear sound:** sound starts muted. Turn it on with **sound** (or **More > Turn sound on**) on Android, or **Sound** in the toolbar on a Mac. The Mac's own speakers keep playing.
@@ -117,6 +119,8 @@ To add a device, you need a code from one you already use. Each code works once,
 Your screen, clicks, typing, terminal, copied text, sound and files are encrypted between your two devices. Cloudflare can't read them, even when they pass through its relay.
 
 The Cloudflare service does see your devices' names, when they are online and how they connect.
+
+Alerts are off until you turn them on. They go from the Mac through Google, or through the app that brings them instead. They are encrypted, so neither can read them, but they do see when an alert is sent and the Mac's internet address.
 
 Every device has its own key, and each Mac keeps its own list of the devices it trusts. Nobody can add a device to that list through Cloudflare.
 

@@ -68,7 +68,7 @@ struct Signal: Codable {
   @ObservationIgnored var onIce: ([RTCIceServer], _ isLimited: Bool) -> Void = { _, _ in }
   @ObservationIgnored var onAbsent: (String) -> Void = { _ in }
 
-  @ObservationIgnored private let folder: URL
+  @ObservationIgnored let folder: URL
   @ObservationIgnored private var membership: Membership? { didSet { isMember = membership != nil } }
   @ObservationIgnored private var latest: News?
   @ObservationIgnored private var meeting: Meeting?

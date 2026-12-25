@@ -401,6 +401,106 @@ final class CoreTests: XCTestCase {
     terminal.write(Data("\u{4}exit\n".utf8))
   }
 
+  func testAlertsAreSealedAsTheStandardSays() throws {
+    let phone = try XCTUnwrap(Alerts.Phone(url: "https://push.example/a", key: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4", secret: "BTBZMqHH6r4Tts7J_aSIgg"))
+    let own = try P256.KeyAgreement.PrivateKey(rawRepresentation: XCTUnwrap(unbase64url("yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw")))
+    let sealed = try Alerts.seal(Data("When I grow up, I want to be a watermelon".utf8), for: phone, own: own, salt: XCTUnwrap(unbase64url("DGv6ra1nlYgDCS1FRnbzlw")))
+    XCTAssertEqual(base64url(sealed), "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN")
+    XCTAssertEqual(try Alerts.seal(Data("a".utf8), for: phone, paddedTo: 2048).count, try Alerts.seal(Data("much longer".utf8), for: phone, paddedTo: 2048).count)
+  }
+
+  func testAlertsRememberTheirPhones() throws {
+    let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let key = base64url(P256.KeyAgreement.PrivateKey().publicKey.x963Representation), secret = base64url(randomBytes(16))
+    XCTAssertNil(Alerts.Phone(url: "http://push.example/a", key: key, secret: secret), "not encrypted on the way")
+    XCTAssertNil(Alerts.Phone(url: "https://push.example/a", key: "BCVx", secret: secret))
+    let alerts = Alerts(folder: folder)
+    for id in ["a", "b"] { alerts.set(Alerts.Phone(url: "https://push.example/\(id)", key: key, secret: secret), for: id) }
+    alerts.forget { $0 == "a" }
+    let again = Alerts(folder: folder)
+    XCTAssertEqual([again.reaches("a"), again.reaches("b")], [false, true])
+    XCTAssertEqual(again.key, alerts.key)
+    XCTAssertEqual(unbase64url(again.key)?.count, 65)
+    XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: folder.appending(path: "alerts.json").path)[.posixPermissions] as? Int, 0o600)
+  }
+
+  /// Runs `body` on a watcher and returns the alerts that come within `seconds`.
+  private func alerts(within seconds: Double = 0.3, _ body: (Watcher) -> Void) -> [Alert] {
+    let queue = DispatchQueue(label: "test"), watcher = Watcher(queue: queue)
+    var all: [Alert] = []
+    watcher.pause = 0.1
+    watcher.onAlert = { all.append($0) }
+    queue.sync { body(watcher) }
+    Thread.sleep(forTimeInterval: seconds)
+    return queue.sync { all }
+  }
+
+  private func status(_ state: String, _ message: String = "", kind: String? = nil, id: String? = nil) -> Data {
+    Data("text\u{1b}]7501;state=\(state):app=claude-code\(kind.map { ":kind=\($0)" } ?? "")\(id.map { ":id=\($0)" } ?? ""):msg=\(Data(message.utf8).base64EncodedString())\u{1b}\\more".utf8)
+  }
+
+  func testProgramsThatNeedTheUserRaiseAnAlert() {
+    XCTAssertEqual(alerts { $0.read(self.status("blocked", "Run npm test?", kind: "permission")) }, [Alert(title: "Claude needs your permission", text: "Run npm test?")])
+    XCTAssertEqual(alerts { watcher in self.status("done", "Fixed").forEach { watcher.read(Data([$0])) } }, [Alert(title: "Claude is done", text: "Fixed")], "split anywhere")
+    XCTAssertEqual(alerts { $0.read(self.status("working")); $0.read(self.status("idle")) }, [], "the user stopped it")
+    XCTAssertEqual(alerts { $0.read(self.status("done", id: "tests")); $0.read(self.status("error", id: "build")) }, [], "it goes on after its tasks end")
+    XCTAssertEqual(alerts { $0.read(self.status("blocked")); $0.read(self.status("working")) }, [], "went on by itself")
+    XCTAssertEqual(alerts { $0.read(self.status("blocked", id: "a")); $0.read(self.status("working", id: "b")) }.count, 1, "another part of it still waits")
+    XCTAssertEqual(alerts { $0.read(self.status("done", "1")); $0.read(self.status("error", "2")) }.map(\.text), ["2"], "the latest counts")
+  }
+
+  func testAlertsFromOtherSequences() {
+    XCTAssertEqual(alerts { $0.read(Data("\u{1b}]9;Turn complete\u{7}".utf8)) }.map(\.text), ["Turn complete"])
+    XCTAssertEqual(alerts { $0.read(Data("\u{1b}]777;notify;Build;all; good\u{7}".utf8)) }.map(\.text), ["Build: all; good"])
+    XCTAssertEqual(alerts { $0.read(Data("\u{1b}]9;4;1;50\u{7}\u{1b}]0;title\u{7}\u{1b}[31mred\u{7}".utf8)) }, [])
+    XCTAssertEqual(alerts { $0.read(Data("\u{1b}]9;safe\u{202e}\u{200b}ly\u{7}".utf8)) }.map(\.text), ["safely"])
+    XCTAssertEqual(alerts { $0.read(self.status("done", "two\nlines")) }, [], "the protocol says to drop these")
+    XCTAssertEqual(alerts { $0.read(Data("\u{1b}]9;\(String(repeating: "x", count: 5000))\u{7}\u{1b}]9;next\u{7}".utf8)) }.map(\.text), ["next"])
+  }
+
+  func testWatcherSaysThatItUnderstandsStatuses() {
+    var answered = Data()
+    _ = alerts(within: 0) { $0.answer = { answered += $0 }; $0.read(Data("\u{1b}]7501;?\u{1b}\\".utf8)) }
+    XCTAssertEqual(String(decoding: answered, as: UTF8.self), "\u{1b}]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\u{1b}\\")
+  }
+
+  func testCommandNamesLeaveOutWhatCouldBeSecret() {
+    let names = [
+      ["npm test"], ["node", "/opt/homebrew/bin/npm", "run"], ["/usr/bin/make"], ["cargo", "build", "--release"], ["mysql", "-psecret"], ["curl", "https://me:secret@example.com"],
+      ["/bin/bash", "./deploy.sh", "production"], ["claude"], ["export", "KEY=abc"], [], ["-zsh"],
+    ].map(Watcher.name(from:))
+    XCTAssertEqual(names, ["npm test", "npm run", "make", "cargo build", "mysql", "curl", "deploy.sh production", "Claude", "export", "The command", "-zsh"])
+  }
+
+  /// What the terminal reports about `command`, which nobody watches.
+  private func alert(after command: String, isLost: Bool = false) -> Alert? {
+    let terminal = Terminal(), ready = expectation(description: "ready"), told = expectation(description: command)
+    ready.assertForOverFulfill = false; told.assertForOverFulfill = false
+    var output = Data(), alert: Alert?
+    (terminal.watcher.patience, terminal.watcher.pause) = (0.5, 0.1)
+    terminal.onAlert = { alert = $0; told.fulfill() }
+    terminal.attach(cols: 80, rows: 24) { output += $0; if String(decoding: output, as: UTF8.self).contains("go=42") { ready.fulfill() } }
+    terminal.write(Data("echo go=$((6*7))\n".utf8))
+    wait(for: [ready], timeout: 10)
+    terminal.write(Data((command + "\n").utf8))
+    if isLost {
+      let heard = Date()
+      Thread.sleep(forTimeInterval: 2.5)
+      XCTAssertNil(alert, "somebody is looking")
+      terminal.detach(heard: heard)
+    } else { terminal.detach() }
+    wait(for: [told], timeout: 10)
+    terminal.write(Data("exit\n".utf8))
+    return alert
+  }
+
+  func testLongCommandsSayHowTheyEnded() { XCTAssertEqual(alert(after: "sleep 1"), Alert(title: "sleep finished", text: "After 1 second")) }
+  func testFailedCommandsSaySo() { XCTAssertEqual(alert(after: "/bin/sh -c 'sleep 1; exit 3'")?.title, "sh failed") }
+  func testAPipelinesFirstProgramDoesNotDecide() { XCTAssertEqual(alert(after: "/usr/bin/false | sleep 1")?.title.hasSuffix("finished"), true) }
+  func testWhatHappenedAfterTheLineWentDeadIsNotLost() { XCTAssertEqual(alert(after: "sleep 1", isLost: true)?.title, "sleep finished") }
+
   func testTerminalRunsCommandsAndReplays() {
     let terminal = Terminal(), seen = expectation(description: "output"), replayed = expectation(description: "replay")
     seen.assertForOverFulfill = false; replayed.assertForOverFulfill = false

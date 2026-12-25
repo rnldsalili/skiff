@@ -1,6 +1,7 @@
 package app.skiff
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -21,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import org.json.JSONArray
 import org.json.JSONObject
+import org.unifiedpush.android.connector.data.PushEndpoint
 import java.security.PrivateKey
 import kotlin.concurrent.thread
 
@@ -55,7 +57,7 @@ fun fitsMessage(text: String) = JSONObject.quote(text).toByteArray().size <= 250
 /** Keeps Android from showing what was copied. This is ClipDescription.EXTRA_IS_SENSITIVE, which only Android 13 and up has. */
 fun ClipData.markSecret() = apply { description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) } }
 
-class Session(private val context: Context, fleet: Fleet, val mac: Device, val key: PrivateKey, take: Boolean, private val onEnd: (Session, why: String) -> Unit) : Link.Listener {
+class Session(private val context: Activity, fleet: Fleet, val mac: Device, val key: PrivateKey, take: Boolean, private val onEnd: (Session, why: String) -> Unit) : Link.Listener, Alerts.Listener {
     var status by mutableStateOf(Link.Status.Connecting); private set
     var stats by mutableStateOf(""); private set
     var isLate by mutableStateOf(false); private set
@@ -67,6 +69,10 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
     var display by mutableStateOf(0L); private set
     var transfer by mutableStateOf<Transfer?>(null); private set
     var hasSound by mutableStateOf(false); private set
+    /** Null if the Mac's Skiff is too old to send alerts. */
+    var alertKey by mutableStateOf<String?>(null); private set
+    var hasAlerts by mutableStateOf(Alerts.isOn(context, mac.id)); private set
+    private var isTurningAlertsOn = false
     private var picked: Long? = null
     private var wantsClipboard = false // the Mac may answer once, but never fill this clipboard by itself
     @Volatile private var speaker: Speaker? = null
@@ -82,6 +88,8 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
 
     /** [isDone] means that the user is done, rather than only away for a moment. */
     fun close(isDone: Boolean): Shared? {
+        Alerts.listener = null
+        Alerts.watching = null
         if (hasSound) hush()
         sender?.cancel()
         fun release() {
@@ -97,6 +105,7 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
     override fun onStatus(status: Link.Status) {
         this.status = status
         wantsClipboard = false
+        watch()
         if (status != Link.Status.Connected) { sender?.lost(); return }
         if (note == LIMITED) note = null
         if (inTerminal) attachTerminal()
@@ -117,6 +126,10 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
             "window" -> screen.show(Area(number("x"), number("y"), number("w"), number("h")))
             "note" -> { note = message.optString("s"); wantsClipboard = false }
             "clip" -> if (wantsClipboard) { wantsClipboard = false; keep(message.optString("s"), message.optBoolean("on")) }
+            "alerts" -> {
+                alertKey = message.optString("s")
+                if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
+            }
             "displays" -> {
                 displays = message.optJSONArray("d").objects().map { Display(it.getLong("n"), it.optString("s")) }
                 display = message.optLong("n")
@@ -172,6 +185,43 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
         hasSound = false
         speaker?.close(); speaker = null
         audio.abandonAudioFocusRequest(focus)
+    }
+
+    private fun askForAlerts() { Alerts.listener = this; alertKey?.let { Alerts.start(context, mac.id, it) } }
+
+    fun turnAlertsOn() {
+        isTurningAlertsOn = true
+        askForAlerts()
+    }
+
+    fun turnAlertsOff() {
+        Alerts.stop(context, mac.id)
+        hasAlerts = false
+        control("alerts") { put("on", false) }
+        note = "Alerts from ${mac.name} are off."
+    }
+
+    override fun onAddress(mac: String, address: PushEndpoint) {
+        val keys = address.pubKeySet
+        if (mac != this.mac.id || keys == null) return
+        val isSent = control("alerts") { put("on", true).put("s", address.url).put("m", JSONArray(listOf(keys.pubKey, keys.auth))) }
+        if (!isTurningAlertsOn) return
+        if (!isSent) return onNoAddress(mac)
+        isTurningAlertsOn = false
+        hasAlerts = true
+        note = "This ${context.here} now tells you when a long command ends or a program needs you."
+    }
+
+    override fun onNoAddress(mac: String) {
+        if (mac != this.mac.id || !isTurningAlertsOn) return
+        isTurningAlertsOn = false
+        Alerts.stop(context, mac)
+        note = "Alerts couldn't be turned on. They need the internet, and Google Play services or an app such as ntfy."
+    }
+
+    private fun watch() {
+        Alerts.watching = mac.id.takeIf { inTerminal && status == Link.Status.Connected }
+        if (Alerts.watching != null) Alerts.clear(context, mac.id)
     }
 
     private val clipboard get() = context.getSystemService(ClipboardManager::class.java)
@@ -243,6 +293,7 @@ class Session(private val context: Context, fleet: Fleet, val mac: Device, val k
 
     fun showTerminal(on: Boolean) {
         inTerminal = on
+        watch()
         if (on) attachTerminal() else control("terminal") { put("on", false) }
     }
 
