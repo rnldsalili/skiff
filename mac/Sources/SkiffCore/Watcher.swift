@@ -7,6 +7,8 @@ final class Watcher {
   var patience = 10.0, pause = 1.0
   var onAlert: (Alert) -> Void = { _ in }
   var answer: (Data) -> Void = { _ in }
+  /// The shell's folder and what it runs, soon after each output.
+  var onLook: (_ path: String?, _ command: String?) -> Void = { _, _ in }
 
   private enum Place { case text, escape, report, ending }
   private struct Command { let name: String, began: Date; var leader: pid_t = 0, status: Int?, hasReported = false }
@@ -128,6 +130,7 @@ final class Watcher {
   private func look() {
     let front = terminal < 0 ? -1 : tcgetpgrp(terminal)
     guard front > 0 else { return }
+    defer { onLook(Self.path(of: shell), command?.name) }
     if front != shell {
       var now = command ?? Command(name: Self.name(of: front), began: Date())
       if now.leader != front {
@@ -154,6 +157,13 @@ final class Watcher {
   }
 
   private static func name(_ app: String) -> String { ["claude-code": "Claude", "claude": "Claude", "codex": "Codex"][app] ?? app }
+
+  private static func path(of process: pid_t) -> String? {
+    var info = proc_vnodepathinfo()
+    let size = Int32(MemoryLayout.size(ofValue: info))
+    guard proc_pidinfo(process, PROC_PIDVNODEPATHINFO, 0, &info, size) == size else { return nil }
+    return withUnsafeBytes(of: &info.pvi_cdir.vip_path) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+  }
 
   static func name(of process: pid_t) -> String {
     var query = [CTL_KERN, KERN_PROCARGS2, process], size = 0

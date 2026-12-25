@@ -19,7 +19,7 @@ import SkiffCore
   guard let mac = fleet.devices.first(where: { $0.isReady && fleet.isTrusted($0.id) }) else { print("no Mac to control:", fleet.note ?? ""); exit(1) }
 
   let link = MacLink(fleet: fleet, mac: mac.id)
-  var status = MacLink.Status.connecting, size = CGSize.zero, displays: [MacLink.Shown] = [], shown = 0, note = "", clip: String?, terminal = "", packets = 0
+  var status = MacLink.Status.connecting, size = CGSize.zero, displays: [MacLink.Shown] = [], shown = 0, note = "", clip: String?, terminal = "", shells: [MacLink.Shell] = [], shell = 0, packets = 0
   var frame: (width: Int, height: Int, tag: Int)?, sent: String?
   let lock = NSLock()
   link.onStatus = { status = $0; print("     status", $0) }
@@ -28,6 +28,8 @@ import SkiffCore
   link.onNote = { note = $0; print("     note", $0) }
   link.onClipboard = { text, _ in clip = text }
   link.onTerminal = { terminal += String(decoding: $0, as: UTF8.self) }
+  link.onTerminals = { shells = $0 }
+  link.onTerminalShown = { if !$1 { (shell, terminal) = ($0, "") } }
   link.onSound = { packet in lock.withLock { packets += packet.count > 4 ? 1 : 0 } }
   link.onFrame = { frame = (CVPixelBufferGetWidth($0), CVPixelBufferGetHeight($0), $1) }
   link.start()
@@ -74,7 +76,14 @@ import SkiffCore
   await check("opens a terminal") { !terminal.isEmpty }
   link.write(Data("echo $((6*7))x\n".utf8))
   await check("runs a command") { terminal.contains("42x") }
-  link.closeTerminal()
+  link.openTerminal(0, cols: 80, rows: 24)
+  link.write(Data("echo $((6*8))x\n".utf8))
+  await check("types into a second one at once") { shell == 2 && shells.count == 2 && terminal.contains("48x") && !terminal.contains("42x") }
+  link.openTerminal(1, cols: 80, rows: 24)
+  await check("finds the first as it was") { shell == 1 && terminal.contains("42x") }
+  link.endTerminal(2)
+  await check("closes the second") { shells.map(\.id) == [1] }
+  link.leaveTerminal()
   link.showMissionControl()
 
   if hold {

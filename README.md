@@ -99,6 +99,7 @@ Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only se
 
 - **Fit a window to your screen:** tap **Fit window** on Android, or click **Fit Window** in the toolbar on a Mac. It reshapes the Mac's front window to match your screen. Choose it again to put the window back.
 - **Open a terminal:** choose **Terminal** to type commands instead of viewing the screen. Because it only sends text, it stays quick on a slow connection, and keeps running if the connection drops.
+- **Use several terminals:** tap **+** above the terminal to open another one in the same folder, up to 10. Each tab shows its folder and what it runs. An orange dot means that something happened there while you looked elsewhere. Closing a tab ends what runs in it.
 - **Get alerts from the terminal (Android):** choose **More > Turn alerts on**. When you aren't looking at the terminal, your phone or tablet tells you that a command of 10 seconds or more ended, or that a program such as Claude Code is done or needs you. Tap the alert to open that terminal. Alerts need Google Play services, or an app such as [ntfy](https://ntfy.sh).
 - **Copy text:** on Android, choose **More > Send clipboard** or **More > Get clipboard**. On a Mac, click **Send Clipboard** or **Get Clipboard** in the toolbar. Skiff only copies text, and never does it on its own.
 - **Send files:** on Android, choose **More > Send files**, or share files to Skiff from another app. On a Mac, drop files on the window or choose **More > Send Files**. Files arrive in the controlled Mac's `Downloads` folder.

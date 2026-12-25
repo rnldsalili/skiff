@@ -191,7 +191,7 @@ private fun Ask(question: Question, actions: Actions, onDone: () -> Unit) {
 }
 
 @Composable
-private fun Dialog(title: String, action: String, onAction: () -> Unit, onDone: () -> Unit, canCancel: Boolean = true, content: @Composable () -> Unit) = AlertDialog(
+fun Dialog(title: String, action: String, onAction: () -> Unit, onDone: () -> Unit, canCancel: Boolean = true, content: @Composable () -> Unit) = AlertDialog(
     onDone, { TextButton(onAction) { Text(action, color = SAIL) } }, dismissButton = { if (canCancel) TextButton(onDone) { Text("Cancel", color = DOCK_TEXT) } },
     title = { Text(title, style = MaterialTheme.typography.titleMedium) }, text = {
         LocalView.current.rootView.filterTouchesWhenObscured = true

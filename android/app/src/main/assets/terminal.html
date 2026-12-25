@@ -20,7 +20,14 @@
   term.loadAddon(fit);
   term.open(document.getElementById("screen"));
   term.textarea.readOnly = !skiff.hasKeyboard; // on Android typing arrives through the app, so the page must not open its own keyboard
-  term.onData((text) => skiff.write(text)); // answers to programs that ask the terminal a question
+  // Old output asks its questions again, and an answer to them would be typed into the shell that is shown now.
+  let isMuted = false, isTyped = false;
+  term._core.coreService.onUserInput(() => { isTyped = true; });
+  term.onData((text) => { if (isTyped || !isMuted) skiff.write(text); isTyped = false; });
+  function clear() { isMuted = false; term.reset(); }
+  function leave() { isMuted = true; }
+  function replay() { isMuted = true; term.write("\x1bc"); }
+  function live() { term.write("", () => { isMuted = false; }); }
   term.onResize(({ cols, rows }) => skiff.resize(cols, rows));
   addEventListener("resize", () => fit.fit());
   // base64, because raw bytes may split a character in two

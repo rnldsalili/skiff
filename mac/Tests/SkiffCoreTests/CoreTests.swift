@@ -4,6 +4,14 @@ import XCTest
 @testable import SkiffCore
 
 final class CoreTests: XCTestCase {
+  /// The terminals run the user's real shell, whose history and settings are none of our business.
+  override class func setUp() {
+    let empty = FileManager.default.temporaryDirectory.appending(path: "skiff-tests-\(UUID().uuidString)")
+    try? FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+    setenv("ZDOTDIR", empty.path, 1)
+    setenv("HISTFILE", empty.appending(path: "history").path, 1)
+  }
+
   // The same values are checked in the Android and Worker tests, which proves that all sides agree.
   let group = "00112233445566778899aabbccddeeff"
   let a = DeviceKey(try! P256.Signing.PrivateKey(rawRepresentation: Data(base64Encoded: "g9gj3paXdoInTj0CznFsuIhbxdVQMzNCA2ASaqZkNes=")!))
@@ -500,6 +508,144 @@ final class CoreTests: XCTestCase {
   func testFailedCommandsSaySo() { XCTAssertEqual(alert(after: "/bin/sh -c 'sleep 1; exit 3'")?.title, "sh failed") }
   func testAPipelinesFirstProgramDoesNotDecide() { XCTAssertEqual(alert(after: "/usr/bin/false | sleep 1")?.title.hasSuffix("finished"), true) }
   func testWhatHappenedAfterTheLineWentDeadIsNotLost() { XCTAssertEqual(alert(after: "sleep 1", isLost: true)?.title, "sleep finished") }
+
+  /// Stands in for a device: what it shows, and in which terminal the Mac says that is.
+  private final class Viewer {
+    let lock = NSLock()
+    var text = "", number = 0, isLive = false, isFull = false
+    private(set) lazy var line = { (terminals: Terminals) in
+      TerminalLine(terminals, isFull: { [unowned self] in lock.withLock { isFull } }) { [unowned self] data, isBinary in
+        lock.withLock {
+          if isBinary { text += String(decoding: data, as: UTF8.self); return }
+          let words = try! JSONDecoder().decode(Message.self, from: data)
+          if words.on == false { text = "" }
+          (number, isLive) = (words.n!, words.on == true)
+        }
+      }
+    }
+    func sees(_ part: String) -> Bool { lock.withLock { isLive && text.contains(part) } }
+  }
+
+  private func wait(_ what: String, seconds: Double = 10, until isTrue: () -> Bool) {
+    let end = Date() + seconds
+    while !isTrue(), Date() < end { usleep(10_000) }
+    XCTAssertTrue(isTrue(), what)
+  }
+
+  private func several(_ body: (Terminals, Viewer, TerminalLine, _ list: @escaping () -> [Message.Shown]) -> Void) {
+    let terminals = Terminals(), viewer = Viewer(), line = viewer.line(terminals), lock = NSLock()
+    var list: [Message.Shown] = []
+    terminals.listen { new in lock.withLock { list = new } }
+    body(terminals, viewer, line) { lock.withLock { list } }
+    for shown in lock.withLock({ list }) { terminals.close(shown.n) }
+    wait("all closed") { lock.withLock { list.isEmpty } }
+    line.close(heard: nil)
+  }
+
+  func testEachTerminalKeepsItsOwnShell() {
+    several { terminals, viewer, line, list in
+      XCTAssertTrue(line.open(nil, cols: 80, rows: 24, isNamed: true))
+      line.write(Data("cd /usr/bin; name=first; echo go=$((6*7))\n".utf8))
+      wait("the first runs") { viewer.sees("go=42") }
+      wait("is called after its folder") { list().map(\.s) == ["bin"] }
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))
+      line.write(Data("echo $name-$((6*7))-$PWD\n".utf8)) // typed before the Mac has answered
+      wait("the second starts in the same folder, without the first one's variable") { viewer.sees("\r\n-42-/usr/bin") }
+      XCTAssertEqual(viewer.lock.withLock { viewer.number }, 2)
+      XCTAssertTrue(line.open(1, cols: 80, rows: 24, isNamed: true))
+      line.write(Data("echo $name-$((6*7))\n".utf8))
+      wait("back in the first") { viewer.sees("first-42") && viewer.sees("go=42") }
+      line.write(Data("exit\n".utf8))
+      wait("a shell that ended is gone") { list().map(\.n) == [2] }
+      XCTAssertTrue(line.open(1, cols: 80, rows: 24, isNamed: true))
+      wait("so another one takes its place") { viewer.lock.withLock { viewer.number } == 2 }
+    }
+  }
+
+  func testABusyTerminalNeverWritesIntoAnotherOne() {
+    several { terminals, viewer, line, _ in
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))
+      line.write(Data("while :; do echo noise; done\n".utf8))
+      wait("it is busy") { viewer.sees("noise\r\nnoise") }
+      viewer.lock.withLock { viewer.isFull = true }
+      usleep(200_000)
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))
+      viewer.lock.withLock { viewer.isFull = false }
+      line.write(Data("echo calm=$((6*7))\n".utf8))
+      wait("the other one answers") { viewer.sees("calm=42") }
+      usleep(200_000)
+      XCTAssertFalse(viewer.sees("noise"))
+      for number in [1, 2, 1, 2, 1, 2] { XCTAssertTrue(line.open(number, cols: 80, rows: 24, isNamed: true)) }
+      wait("it ends where the user stopped") { viewer.sees("calm=42") }
+      usleep(200_000)
+      XCTAssertFalse(viewer.sees("noise"))
+      XCTAssertEqual(viewer.lock.withLock { viewer.number }, 2)
+    }
+  }
+
+  func testClosingATerminalEndsWhatRunsInIt() {
+    several { terminals, viewer, line, list in
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true)) // its shell must not keep the first one's terminal open
+      XCTAssertTrue(line.open(1, cols: 80, rows: 24, isNamed: true))
+      line.write(Data("/bin/sh -c 'echo pid=$$; sleep 60; true'\n".utf8))
+      wait("it runs") { viewer.lock.withLock { viewer.text.firstMatch(of: #/pid=(\d+)/#) } != nil }
+      wait("and is named") { list().first?.b == "sh" }
+      let running = viewer.lock.withLock { viewer.text.firstMatch(of: #/pid=(\d+)/#).flatMap { pid_t($0.1) } } ?? 0
+      XCTAssertEqual(kill(running, 0), 0)
+      terminals.close(1)
+      wait("it was ended") { kill(running, 0) != 0 }
+      wait("and is no longer listed") { list().map(\.n) == [2] }
+    }
+  }
+
+  func testATerminalOutOfSightAsksForTheUser() {
+    let told = expectation(description: "alert")
+    var about: (Alert, Int, String?)?
+    several { terminals, viewer, line, list in
+      terminals.onAlert = { about = ($0, $1, $2); told.fulfill() }
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))
+      line.write(Data("cd /usr/lib; sleep 0.5; printf '\\033]9;Look here\\007'\n".utf8))
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))
+      wait(for: [told], timeout: 10)
+      XCTAssertEqual(about?.0.text, "Look here")
+      XCTAssertEqual(about?.1, 1)
+      XCTAssertEqual(about?.2, "lib")
+      wait("it is marked") { list().map(\.on) == [true, false] }
+      XCTAssertTrue(line.open(1, cols: 80, rows: 24, isNamed: true))
+      wait("until the user looks") { list().map(\.on) == [false, false] }
+    }
+  }
+
+  func testOlderDevicesSeeOneTerminalAndNoneOfTheMacsWords() {
+    let terminals = Terminals(), seen = expectation(description: "output")
+    seen.assertForOverFulfill = false
+    var output = "", words = 0
+    let line = TerminalLine(terminals, isFull: { false }) { data, isBinary in
+      if !isBinary { words += 1 }
+      output += String(decoding: data, as: UTF8.self)
+      if output.contains("go=42") { seen.fulfill() }
+    }
+    XCTAssertTrue(line.open(nil, cols: 80, rows: 24, isNamed: false))
+    line.write(Data("echo go=$((6*7))\n".utf8))
+    wait(for: [seen], timeout: 10)
+    line.leave()
+    XCTAssertEqual(terminals.show(nil)?.number, 1)
+    XCTAssertEqual(words, 0)
+    terminals.close(1)
+  }
+
+  func testThereIsALimitToTerminals() {
+    let terminals = Terminals()
+    for _ in 0..<Terminals.most { XCTAssertNotNil(terminals.show(0)) }
+    XCTAssertNil(terminals.show(0))
+    XCTAssertEqual(terminals.show(3)?.number, 3)
+    let viewer = Viewer(), line = viewer.line(terminals)
+    XCTAssertFalse(line.open(0, cols: 80, rows: 24, isNamed: true))
+    wait("the one from before is shown again") { viewer.lock.withLock { viewer.isLive && viewer.number == 3 } }
+    line.close(heard: nil)
+    terminals.close(3)
+  }
 
   func testTerminalRunsCommandsAndReplays() {
     let terminal = Terminal(), seen = expectation(description: "output"), replayed = expectation(description: "replay")

@@ -6,7 +6,7 @@ struct Message: Codable {
   var t: String
   var n: Int?, x: Double?, y: Double?, w: Double?, h: Double?, pw: Int?, ph: Int?
   var b: String?, c: Int?, s: String?, m: [String]?, at: Double?, on: Bool?, d: [Shown]?
-  struct Shown: Codable { let n: Int, s: String, w: Double, h: Double }
+  struct Shown: Codable, Equatable { let n: Int, s: String, w: Double, h: Double; var b: String?, on: Bool? }
 }
 
 /// WebRTC reads its settings once per process, so the ones for hosting and for viewing go in together:
@@ -88,7 +88,7 @@ public final class SkiffHost {
   public var desk = Desk()
 
   private let fleet: Fleet
-  private let terminal = Terminal(), alerts: Alerts
+  private let terminals = Terminals(), alerts: Alerts
   private var session: Session?
   private var awake: Assertion?
   private var lockLater: DispatchWorkItem?
@@ -100,10 +100,10 @@ public final class SkiffHost {
     _ = webRTCSettings
     fleet.toHost = { [weak self] in self?.received(from: $0, $1, ice: $2) }
     fleet.onChange[ObjectIdentifier(self)] = { [weak self] in self?.checkFleet() }
-    terminal.onAlert = { alert in
+    terminals.onAlert = { alert, number, folder in
       DispatchQueue.main.async { [weak self] in
         guard let self, isAllowed else { return }
-        alerts.send(alert, from: fleet.name)
+        alerts.send(alert, from: [fleet.name, folder].compactMap { $0 }.joined(separator: " · "), terminal: number)
       }
     }
   }
@@ -150,7 +150,7 @@ public final class SkiffHost {
       if signal.take != true { return refuse(.busy) }
       session.end(.taken)
     } else { session?.end(.lost) }
-    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminal: terminal, alerts: alerts, desk: desk) { [fleet] signal in
+    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminals: terminals, alerts: alerts, desk: desk) { [fleet] signal in
       if Thread.isMainThread { fleet.signal(signal, to: device.id) } else { DispatchQueue.main.async { fleet.signal(signal, to: device.id) } }
     }
     new.onConnected = { [weak self, weak new] in

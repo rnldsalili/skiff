@@ -74,7 +74,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private var approved by mutableStateOf<String?>(null)
     private var resume: String? = null
     private var paired: String? = null
-    private var alerted: String? = null // the Mac whose alert was tapped
+    private var alerted: AlertPlace? = null // where the tapped alert came from
     private val isPublished = BuildConfig.SERVER.isNotEmpty()
     private val files = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) deliver(Shared(it, null, isAgreed = true)) }
     private val mayNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { isAllowed -> if (isAllowed) toggleAlerts() else session?.note = NO_ALERTS }
@@ -105,10 +105,10 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         Alerts.tapped(intent)?.let(::openTerminal) ?: Shared.from(intent)?.let(::deliver)
     }
 
-    private fun openTerminal(mac: String) {
-        if (session?.mac?.id == mac) { session?.showTerminal(true); return }
+    private fun openTerminal(place: AlertPlace) {
+        if (session?.mac?.id == place.mac) { session?.showTerminal(true, place.terminal); return }
         if (session != null) end()
-        alerted = mac
+        alerted = place
         if (fleet?.isOnline == true) onList()
     }
 
@@ -151,14 +151,14 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         main.removeCallbacksAndMessages(null)
     }
 
-    private fun connect(mac: String, take: Boolean, key: PrivateKey? = null, inTerminal: Boolean = false) {
+    private fun connect(mac: String, take: Boolean, key: PrivateKey? = null, terminal: AlertPlace? = null) {
         val fleet = fleet ?: return
         val device = fleet.find(mac)?.takeIf { it.id in fleet.trusted } ?: return
-        if (key == null) return withKey { connect(mac, take, it, inTerminal) }
+        if (key == null) return withKey { connect(mac, take, it, terminal) }
         end()
         immersive(true)
         session = Session(this, fleet, device, key, take, ::ended).also { it.note = note }
-        if (inTerminal) session?.showTerminal(true)
+        if (terminal != null) session?.showTerminal(true, terminal.terminal)
         if (take || shared?.isAgreed == true) sendShared()
     }
 
@@ -213,11 +213,11 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         Alerts.keepOnly(this, fleet.trusted)
         if (session != null) return
         val ready = fleet.macs.filter { it.isReady && it.id in fleet.trusted }
-        val new = alerted ?: paired ?: return
-        val inTerminal = alerted != null
+        val place = alerted
+        val new = place?.mac ?: paired ?: return
         alerted = null
         paired = null
-        if (ready.any { it.id == new }) connect(new, take = false, inTerminal = inTerminal)
+        if (ready.any { it.id == new }) connect(new, take = false, terminal = place)
     }
 
     override fun onAdded(name: String) = Toast.makeText(this, "“$name” is now one of your devices.", Toast.LENGTH_LONG).show()

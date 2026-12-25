@@ -28,6 +28,17 @@ import kotlin.concurrent.thread
 
 data class Display(val number: Long, val name: String)
 
+/** One terminal on the Mac, with the folder it is in and what it runs. */
+data class Shell(val number: Int, val folder: String, val command: String?, val needsUser: Boolean) {
+    val name get() = if (command == null) folder else "$command · $folder"
+}
+
+/** The one to show instead of [shown], if that was closed. */
+fun neighbor(shown: Int?, before: List<Shell>, now: List<Shell>): Shell? {
+    val index = before.indexOfFirst { it.number == shown }
+    return if (index < 0 || now.any { it.number == shown }) null else now.getOrNull(index) ?: now.lastOrNull()
+}
+
 data class Transfer(val name: String, val number: Int, val count: Int, val percent: Int)
 
 enum class Shortcut(val label: String, val spoken: String) {
@@ -64,6 +75,10 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     var note by mutableStateOf<String?>(null)
     var modifiers by mutableStateOf(emptyList<String>()); private set
     var inTerminal by mutableStateOf(false); private set
+    /** Empty if the Mac's Skiff is too old for several. */
+    var shells by mutableStateOf(emptyList<Shell>()); private set
+    var shell by mutableStateOf<Int?>(null); private set
+    private var knowsShells = false
     var hasPicture by mutableStateOf(false); private set
     var displays by mutableStateOf(emptyList<Display>()); private set
     var display by mutableStateOf(0L); private set
@@ -108,6 +123,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         watch()
         if (status != Link.Status.Connected) { sender?.lost(); return }
         if (note == LIMITED) note = null
+        knowsShells = false
         if (inTerminal) attachTerminal()
         if (hasSound) control("sound") { put("on", true) }
         outbox?.let { outbox = null; send(it) }
@@ -126,6 +142,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             "window" -> screen.show(Area(number("x"), number("y"), number("w"), number("h")))
             "note" -> { note = message.optString("s"); wantsClipboard = false }
             "clip" -> if (wantsClipboard) { wantsClipboard = false; keep(message.optString("s"), message.optBoolean("on")) }
+            "terminals" -> list(message.optJSONArray("d").objects().map { Shell(it.getInt("n"), it.optString("s"), it.optString("b").ifEmpty { null }, it.optBoolean("on")) })
             "alerts" -> {
                 alertKey = message.optString("s")
                 if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
@@ -139,6 +156,32 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     }
 
     override fun onTerminal(bytes: ByteArray) = terminal.evaluateJavascript("put('${Base64.encodeToString(bytes, Base64.NO_WRAP)}')", null)
+
+    override fun onTerminalShown(message: JSONObject) {
+        val isLive = message.optBoolean("on")
+        if (!isLive) { shell = message.optInt("n"); watch() }
+        terminal.evaluateJavascript(if (isLive) "live()" else "replay()", null)
+    }
+
+    private fun list(now: List<Shell>) {
+        val isFirst = !knowsShells
+        val neighbor = neighbor(shell, shells, now)
+        val isLastClosed = shells.isNotEmpty() && now.isEmpty()
+        knowsShells = true
+        shells = now
+        when {
+            !inTerminal -> {}
+            isFirst -> attachTerminal()
+            isLastClosed -> showTerminal(false)
+            neighbor != null -> attachTerminal(neighbor.number)
+        }
+    }
+
+    fun openTerminal() = attachTerminal(NEW)
+    fun closeTerminal(shell: Shell) = toTerminal("close") { put("n", shell.number) }
+
+    /** On the channel that typing takes, so that no key can end up in another terminal. Older Macs would type it into their only one. */
+    private fun toTerminal(type: String, fill: JSONObject.() -> Unit) { link.send(if (knowsShells) "terminal" else "control", JSONObject().put("t", type).apply(fill)) }
 
     private fun control(type: String, fill: JSONObject.() -> Unit = {}) = link.send("control", JSONObject().put("t", type).apply(fill))
 
@@ -220,8 +263,9 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     }
 
     private fun watch() {
-        Alerts.watching = mac.id.takeIf { inTerminal && status == Link.Status.Connected }
-        if (Alerts.watching != null) Alerts.clear(context, mac.id)
+        val seen = AlertPlace(mac.id, shell).takeIf { inTerminal && status == Link.Status.Connected }
+        Alerts.watching = seen
+        if (seen != null) Alerts.clear(context, seen)
     }
 
     private val clipboard get() = context.getSystemService(ClipboardManager::class.java)
@@ -291,16 +335,17 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         }
     }
 
-    fun showTerminal(on: Boolean) {
+    fun showTerminal(on: Boolean, number: Int? = null) {
         inTerminal = on
+        if (number != null) shell = number
         watch()
-        if (on) attachTerminal() else control("terminal") { put("on", false) }
+        if (on) attachTerminal() else toTerminal("terminal") { put("on", false) }
     }
 
-    private fun attachTerminal() {
+    private fun attachTerminal(number: Int? = shell) {
         val (cols, rows) = terminalSize ?: return
-        terminal.evaluateJavascript("term.reset()", null) // the Mac replays the recent output
-        control("terminal") { put("on", true).put("w", cols).put("h", rows) }
+        terminal.evaluateJavascript(if (knowsShells) "leave()" else "clear()", null) // the Mac replays the recent output
+        toTerminal("terminal") { put("on", true).putOpt("n", number).put("w", cols).put("h", rows) }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -315,7 +360,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
                 @JavascriptInterface fun ready(cols: Int, rows: Int) { post { terminalSize = cols to rows; if (inTerminal) attachTerminal() } }
                 @JavascriptInterface fun write(text: String) { link.send("terminal", text.toByteArray()) }
                 @JavascriptInterface fun resize(cols: Int, rows: Int) {
-                    post { if (terminalSize != null) { terminalSize = cols to rows; control("resize") { put("w", cols).put("h", rows) } } }
+                    post { if (terminalSize != null) { terminalSize = cols to rows; toTerminal("resize") { put("w", cols).put("h", rows) } } }
                 }
             },
             "skiff",
@@ -324,6 +369,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     }
 
     private companion object {
+        const val NEW = 0
         const val TOO_LONG = "The text you copied is too long to send. Copy a shorter part."
         const val LIMITED = "These two networks don't let your devices connect directly, and today's time for going around that is used up. Put both on the same Wi-Fi, or try again tomorrow."
     }

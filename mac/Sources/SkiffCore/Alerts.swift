@@ -40,20 +40,25 @@ final class Alerts {
 
   func forget(where isGone: (String) -> Bool) { for id in book.phones.keys where isGone(id) { set(nil, for: id) } }
 
-  func send(_ alert: Alert, from mac: String) {
-    guard let text = try? JSONEncoder().encode(["title": alert.title, "text": alert.text, "mac": mac]) else { return }
-    for (id, phone) in book.phones { Task { @MainActor in if await !deliver(text, to: phone), book.phones[id] == phone { set(nil, for: id) } } }
+  func send(_ alert: Alert, from mac: String, terminal: Int) {
+    guard let text = try? JSONEncoder().encode(["title": alert.title, "text": alert.text, "mac": mac, "terminal": String(terminal)]) else { return }
+    for (id, phone) in book.phones { Task { @MainActor in if await !deliver(text, topic: topic(terminal), to: phone), book.phones[id] == phone { set(nil, for: id) } } }
+  }
+
+  /// A newer alert replaces one from the same terminal that is still on its way. The push service only sees that they belong together.
+  private func topic(_ terminal: Int) -> String {
+    String(base64url(Data(HMAC<SHA256>.authenticationCode(for: Data("terminal \(terminal)".utf8), using: SymmetricKey(data: book.key)))).prefix(32))
   }
 
   /// False if the phone can't be reached there any more.
-  private func deliver(_ text: Data, to phone: Phone) async -> Bool {
+  private func deliver(_ text: Data, topic: String, to phone: Phone) async -> Bool {
     for wait in [0, 5, 60] {
       try? await Task.sleep(for: .seconds(wait))
       do {
         var request = URLRequest(url: URL(string: phone.url)!, timeoutInterval: 20)
         request.httpMethod = "POST"
         request.httpBody = try Self.seal(text, for: phone, paddedTo: 2048)
-        for (name, value) in ["Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": "43200", "Urgency": "high", "Topic": "terminal", "Authorization": try authorization(for: request.url!)] {
+        for (name, value) in ["Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream", "TTL": "43200", "Urgency": "high", "Topic": topic, "Authorization": try authorization(for: request.url!)] {
           request.setValue(value, forHTTPHeaderField: name)
         }
         let status = (try await URLSession.shared.data(for: request).1 as? HTTPURLResponse)?.statusCode ?? 0

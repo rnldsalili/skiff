@@ -11,10 +11,14 @@ import WebKit
   private(set) var display = 0
   private(set) var sending: (name: String, share: Double)?
   var note: String?
-  var inTerminal = false { didSet { if inTerminal { attachTerminal() } else { link.closeTerminal() } } }
+  var inTerminal = false { didSet { if inTerminal { attachTerminal() } else { link.leaveTerminal() } } }
+  /// Empty if the other Mac's Skiff is too old for several.
+  private(set) var shells: [MacLink.Shell] = []
+  private(set) var shell: Int?
   var isHearing = false { didSet { switchSound() } }
   let screen: RemoteScreen
   @ObservationIgnored private var page: TerminalPage?
+  @ObservationIgnored private var knowsShells = false
   @ObservationIgnored private let link: MacLink
   @ObservationIgnored private var player: SoundPlayer?
 
@@ -25,7 +29,7 @@ import WebKit
     link.onStatus = { [weak self] status in
       guard let self else { return }
       self.status = status
-      if status == .connected { attachTerminal(); if isHearing { switchSound() } } else { screen.forgetKeys() }
+      if status == .connected { knowsShells = false; attachTerminal(); if isHearing { switchSound() } } else { screen.forgetKeys() }
     }
     link.onStats = { [weak self] text, _ in self?.stats = text }
     link.onNote = { [weak self] in self?.note = $0 }
@@ -34,6 +38,11 @@ import WebKit
     link.onWindow = { [weak self] in self?.screen.show($0) }
     link.onFrame = { [weak self] in self?.screen.show($0, tag: $1) }
     link.onTerminal = { [weak self] in self?.terminal.put($0) }
+    link.onTerminals = { [weak self] in self?.list($0) }
+    link.onTerminalShown = { [weak self] id, isLive in
+      if !isLive { self?.shell = id }
+      self?.terminal.tell(isLive ? "live()" : "replay()")
+    }
     link.onClipboard = { [weak self] text, isSecret in
       Clipboard.put(text, isSecret: isSecret)
       self?.note = "Copied from \(mac.name). Paste it here with ⌘V."
@@ -55,10 +64,24 @@ import WebKit
     link.close()
   }
 
-  private func attachTerminal() {
+  private func list(_ now: [MacLink.Shell]) {
+    let (isFirst, before) = (!knowsShells, shells)
+    (knowsShells, shells) = (true, now)
+    guard inTerminal else { return }
+    if isFirst { attachTerminal() }
+    else if !before.isEmpty, now.isEmpty { inTerminal = false }
+    else if let index = before.firstIndex(where: { $0.id == shell }), !now.contains(where: { $0.id == shell }) { show(now[min(index, now.count - 1)].id) }
+  }
+
+  func show(_ shell: Int) { self.shell = shell; attachTerminal() }
+  func openShell() { attachTerminal(0) }
+  func end(_ shell: Int) { link.endTerminal(shell) }
+
+  private func attachTerminal(_ wanted: Int? = nil) {
     guard inTerminal, status == .connected, let size = terminal.size else { return }
-    terminal.clear() // the Mac replays the recent output
-    link.openTerminal(cols: size.cols, rows: size.rows)
+    terminal.tell(knowsShells ? "leave()" : "clear()") // the Mac replays the recent output
+    terminal.tell("term.focus()")
+    link.openTerminal(wanted ?? shell, cols: size.cols, rows: size.rows)
   }
 
   /// A new player each time, because the other Mac's packet counter starts over.
@@ -121,7 +144,7 @@ import WebKit
   }
 
   func put(_ data: Data) { view.evaluateJavaScript("put('\(data.base64EncodedString())')") }
-  func clear() { view.evaluateJavaScript("term.reset(); term.focus()") }
+  func tell(_ script: String) { view.evaluateJavaScript(script) }
   func close() { view.configuration.userContentController.removeAllScriptMessageHandlers() }
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {

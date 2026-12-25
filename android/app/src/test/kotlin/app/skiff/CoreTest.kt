@@ -285,6 +285,16 @@ class CoreTest {
         assertEquals("one emoji is one delete", 1 to "😁", Typing.edit("a😀", "a😁"))
     }
 
+    @Test fun aClosedTerminalGivesWayToItsNeighbor() {
+        val (one, two, three) = (1..3).map { Shell(it, "~", null, false) }
+        val all = listOf(one, two, three)
+        assertEquals(three, neighbor(2, all, listOf(one, three)))
+        assertEquals(two, neighbor(3, all, listOf(one, two)))
+        assertNull("still there", neighbor(1, all, listOf(one, two)))
+        assertNull("not known yet, so the Mac is about to answer", neighbor(4, all, listOf(one)))
+        assertNull("none left", neighbor(1, listOf(one), emptyList()))
+    }
+
     @Test fun terminalKeys() {
         assertArrayEquals(byteArrayOf(3), Typing.terminalBytes("c", listOf("ctrl")))
         assertArrayEquals("\u001b[A".toByteArray(), Typing.terminalBytes("up", emptyList()))

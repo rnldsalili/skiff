@@ -6,6 +6,11 @@ import os
 public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate, RTCVideoRenderer {
   public enum Status: Equatable { case connecting, macOffline, connected, busy(by: String), ended(String) }
   public struct Shown: Identifiable, Equatable { public let id: Int, name: String }
+  /// A terminal on the other Mac, with the folder it is in and what it runs.
+  public struct Shell: Identifiable, Equatable {
+    public let id: Int, folder: String, command: String?, needsUser: Bool
+    public var name: String { [command, folder].compactMap { $0 }.joined(separator: " · ") }
+  }
 
   public var onStatus: (Status) -> Void = { _ in }
   /// In points, and in pixels across.
@@ -15,6 +20,11 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public var onNote: (String) -> Void = { _ in }
   public var onClipboard: (_ text: String, _ isSecret: Bool) -> Void = { _, _ in }
   public var onTerminal: (Data) -> Void = { _ in }
+  public var onTerminals: ([Shell]) -> Void = { _ in }
+  /// Which terminal the following output belongs to, before and after its old output.
+  public var onTerminalShown: (_ id: Int, _ isLive: Bool) -> Void = { _, _ in }
+  /// False if the other Mac's Skiff is too old for several.
+  public private(set) var knowsTerminals = false
   /// Called on a background thread.
   public var onSound: (Data) -> Void { get { heard.withLockUnchecked { $0 } } set { heard.withLockUnchecked { $0 = newValue } } }
   private let heard = OSAllocatedUnfairLock<(Data) -> Void>(uncheckedState: { _ in })
@@ -92,9 +102,13 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public func key(code: UInt16, isDown: Bool, modifiers: [String]) { send(Message(t: "code", c: Int(code), m: modifiers, on: isDown)) }
   public func look(at view: Viewport) { send(Message(t: "view", n: view.id, x: view.x, y: view.y, w: view.w, h: view.h, pw: view.pw, ph: view.ph)) }
   public func fitWindow(aspect: Double) { send(Message(t: "fit", w: aspect)) }
-  public func openTerminal(cols: Int, rows: Int) { send(Message(t: "terminal", w: Double(cols), h: Double(rows), on: true)) }
-  public func closeTerminal() { send(Message(t: "terminal", on: false)) }
-  public func resizeTerminal(cols: Int, rows: Int) { send(Message(t: "resize", w: Double(cols), h: Double(rows))) }
+  /// 0 opens another one, and nil the one used last.
+  public func openTerminal(_ id: Int? = nil, cols: Int, rows: Int) { toTerminal(Message(t: "terminal", n: id, w: Double(cols), h: Double(rows), on: true)) }
+  public func leaveTerminal() { toTerminal(Message(t: "terminal", on: false)) }
+  public func resizeTerminal(cols: Int, rows: Int) { toTerminal(Message(t: "resize", w: Double(cols), h: Double(rows))) }
+  public func endTerminal(_ id: Int) { toTerminal(Message(t: "close", n: id)) }
+  /// On the channel that typing takes, so that no key can end up in another terminal. Older Macs would type it into their only one.
+  private func toTerminal(_ message: Message) { send(message, on: knowsTerminals ? "terminal" : "control") }
   public func write(_ data: Data) { _ = send(data, on: "terminal", isBinary: true) }
   public func choose(display: Int) { send(Message(t: "display", n: display)) }
   public func showMissionControl() { send(Message(t: "do", s: "mission")) }
@@ -117,6 +131,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     sender?.stop(); sender = nil
     channels.values.forEach { $0.delegate = nil }
     channels = [:]
+    knowsTerminals = false
     peer?.delegate = nil; peer?.close(); peer = nil
     id = ""
     isOpen = false
@@ -255,6 +270,9 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     case "screen": if let w = m.w, let h = m.h, w > 0, h > 0 { onScreen(CGSize(width: w, height: h), m.pw ?? Int(w)) }
     case "window": if let x = m.x, let y = m.y, let w = m.w, let h = m.h { onWindow(CGRect(x: x, y: y, width: w, height: h)) }
     case "displays": if let n = m.n, let all = m.d { onDisplays(n, all.map { Shown(id: $0.n, name: $0.s) }) }
+    case "terminals":
+      knowsTerminals = true
+      onTerminals((m.d ?? []).map { Shell(id: $0.n, folder: $0.s, command: $0.b, needsUser: $0.on == true) })
     case "clip": if awaitsClipboard, let text = m.s { awaitsClipboard = false; onClipboard(text, m.on == true) }
     case "note": onNote(m.s ?? "")
     case "bye": goodbye(m.s)
@@ -275,9 +293,11 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     if channel.label == "sound" { return onSound(buffer.data) }
     DispatchQueue.main.async { [weak self] in
       guard let self, channels[channel.label] === channel else { return }
-      if channel.label == "terminal" { onTerminal(buffer.data) }
+      if channel.label == "terminal", buffer.isBinary { onTerminal(buffer.data) }
       else if channel.label == "files" { sender?.received(buffer.data) }
-      else if let message = try? JSONDecoder().decode(Message.self, from: buffer.data) { handle(message) }
+      else if let message = try? JSONDecoder().decode(Message.self, from: buffer.data) {
+        if channel.label != "terminal" { handle(message) } else if let id = message.n { onTerminalShown(id, message.on == true) }
+      }
     }
   }
 

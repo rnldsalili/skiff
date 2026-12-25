@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -30,8 +31,12 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +46,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -83,12 +89,14 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> Unit, onPickFiles: () -> Unit, onAlerts: () -> Unit, onClose: () -> Unit) {
     var dockHeight by remember { mutableIntStateOf(0) }
     var hasMore by remember { mutableStateOf(false) }
     val seen = LocalContext.current.getSharedPreferences("hints", 0)
     var hasHints by remember { mutableStateOf(!seen.contains("gestures")) }
+    val hasTabs = session.shells.isNotEmpty() && !(isShort() && WindowInsets.isImeVisible)
     val aboveDock = Modifier.padding(bottom = with(LocalDensity.current) { dockHeight.toDp() })
     val isConnected = session.status == Link.Status.Connected
     val hasContent = session.hasPicture || session.inTerminal
@@ -103,7 +111,9 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
         AndroidView({ session.screen }, Modifier.fillMaxSize().graphicsLayer().then(if (session.hasPicture && !session.inTerminal) Modifier.systemGestureExclusion() else Modifier))
         AndroidView({ session.typing }, Modifier.size(1.dp))
         if (session.inTerminal) {
-            AndroidView({ session.terminal }, Modifier.fillMaxSize().background(TERMINAL).windowInsetsPadding(WindowInsets.displayCutout).then(aboveDock).padding(horizontal = 6.dp))
+            AndroidView({ session.terminal }, Modifier.fillMaxSize().background(TERMINAL).windowInsetsPadding(WindowInsets.displayCutout).then(aboveDock)
+                .padding(top = if (hasTabs) TABS else 0.dp).padding(horizontal = 6.dp))
+            if (hasTabs) Tabs(session, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)))
         }
         if (hasContent) {
             val message = session.note ?: when (session.status) {
@@ -165,6 +175,36 @@ private val GESTURES = listOf(
     "Tap with two fingers" to "Right-click", "Slide two fingers" to "Scroll", "Pinch" to "Zoom in or out",
     "Fit window" to "Reshape the Mac's front window to fit here", "Terminal" to "Type commands instead of using the screen",
 )
+
+@Composable
+private fun Tabs(session: Session, modifier: Modifier) {
+    var closing by remember { mutableStateOf<Shell?>(null) }
+    val scroll = rememberLazyListState()
+    val shown = session.shells.indexOfFirst { it.number == session.shell }
+    LaunchedEffect(shown, session.shells.size) { if (shown >= 0) scroll.animateScrollToItem(shown) }
+    Row(modifier.fillMaxWidth().height(TABS).background(DOCK), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f).selectableGroup(), scroll, PaddingValues(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            items(session.shells, { it.number }) { shell ->
+                val isShown = shell.number == session.shell
+                Row(
+                    Modifier.height(40.dp).clip(RoundedCornerShape(12.dp)).background(if (isShown) DOCK_KEY else Color.Transparent)
+                        .selectable(isShown, role = Role.Tab) { if (!isShown) session.showTerminal(true, shell.number) }.padding(start = 12.dp, end = if (isShown) 0.dp else 12.dp),
+                    Arrangement.spacedBy(7.dp), Alignment.CenterVertically,
+                ) {
+                    if (shell.needsUser) Box(Modifier.semantics { contentDescription = "Has news" }) { Dot(HULL) }
+                    Text(shell.name, Modifier.widthIn(max = 170.dp), if (isShown) DOCK_TEXT else DOCK_QUIET, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                    if (isShown) IconButton({ if (shell.command == null) session.closeTerminal(shell) else closing = shell }, Modifier.size(40.dp)) {
+                        Icon(painterResource(R.drawable.close), "Close this terminal", Modifier.size(16.dp), DOCK_QUIET)
+                    }
+                }
+            }
+        }
+        IconButton(session::openTerminal) { Icon(painterResource(R.drawable.plus), "New terminal", Modifier.size(22.dp), DOCK_TEXT) }
+    }
+    closing?.let { shell ->
+        Dialog("Close this terminal?", "Close", { session.closeTerminal(shell); closing = null }, { closing = null }) { Text("${shell.command} is still running in it and will be stopped.") }
+    }
+}
 
 @Composable
 private fun Hints(modifier: Modifier, onDone: () -> Unit) {
@@ -364,6 +404,7 @@ private fun Choice(title: String, isChosen: Boolean, onClick: () -> Unit) = Row(
     Text(title, style = MaterialTheme.typography.bodyMedium)
 }
 
+private val TABS = 48.dp
 private val MODIFIERS = listOf(Triple("cmd", "cmd", "Command"), Triple("opt", "alt", "Option"), Triple("ctrl", "ctrl", "Control"), Triple("shift", "shift", "Shift"))
 private val KEYS = listOf(
     Triple("esc", "escape", "Escape"), Triple("tab", "tab", "Tab"), Triple("←", "left", "Left"), Triple("↓", "down", "Down"),

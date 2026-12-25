@@ -27,6 +27,8 @@ class Link(
         fun onStatus(status: Status)
         fun onMessage(message: JSONObject)
         fun onTerminal(bytes: ByteArray)
+        /** Which terminal the following output belongs to. */
+        fun onTerminalShown(message: JSONObject)
         /** Comes on WebRTC's own thread. */
         fun onSound(message: ByteArray)
         fun onFiles(message: JSONObject)
@@ -253,12 +255,13 @@ class Link(
                 override fun onMessage(buffer: DataChannel.Buffer) {
                     val bytes = ByteArray(buffer.data.remaining()).also(buffer.data::get)
                     if (label == "sound") return listener.onSound(bytes)
-                    main.post { if (id == mine) received(bytes) }
+                    main.post { if (id == mine) received(bytes, buffer.binary) }
                 }
 
-                private fun received(bytes: ByteArray) {
-                    if (label == "terminal") return listener.onTerminal(bytes)
+                private fun received(bytes: ByteArray, isBinary: Boolean) {
+                    if (label == "terminal" && isBinary) return listener.onTerminal(bytes)
                     val message = JSONObject(String(bytes))
+                    if (label == "terminal") return listener.onTerminalShown(message)
                     if (label == "files") return listener.onFiles(message)
                     when (message.optString("t")) {
                         "pong" -> { lastPong = System.nanoTime(); roundTrip = (lastPong / 1e6 - message.getDouble("at")).toLong() }

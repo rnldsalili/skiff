@@ -217,13 +217,58 @@ private struct Card<Actions: View>: View {
   }
 }
 
+private struct Tabs: View {
+  let session: Session
+  @State private var closing: MacLink.Shell?
+
+  var body: some View {
+    HStack(spacing: 4) {
+      ScrollViewReader { scroll in
+        ScrollView(.horizontal) {
+          HStack(spacing: 4) { ForEach(session.shells) { tab($0).id($0.id) } }.padding(.horizontal, 6)
+        }
+        .scrollIndicators(.never)
+        .onChange(of: session.shell) { _, shown in withAnimation { scroll.scrollTo(shown) } }
+      }
+      Button("New Terminal", systemImage: "plus") { session.openShell() }
+        .labelStyle(.iconOnly).buttonStyle(.plain).keyboardShortcut("t").padding(.trailing, 12).help("Open another terminal in the same folder (⌘T)")
+    }
+    .frame(height: 34).foregroundStyle(.white).background(Color(hex: 0x0c1e2a))
+    .confirmationDialog("Close this terminal?", isPresented: Binding { closing != nil } set: { if !$0 { closing = nil } }, presenting: closing) { shell in
+      Button("Close", role: .destructive) { session.end(shell.id) }
+    } message: { Text("\($0.command ?? "A program") is still running in it and will be stopped.") }
+  }
+
+  private func tab(_ shell: MacLink.Shell) -> some View {
+    let isShown = shell.id == session.shell
+    return HStack(spacing: 6) {
+      Button { session.show(shell.id) } label: {
+        HStack(spacing: 6) {
+          if shell.needsUser { Circle().fill(Color(hex: 0xf0592b)).frame(width: 7, height: 7).accessibilityLabel("Has news") }
+          Text(shell.name).lineLimit(1).frame(maxWidth: 200).fixedSize(horizontal: true, vertical: false).opacity(isShown ? 1 : 0.65)
+        }.contentShape(.rect)
+      }.accessibilityAddTraits(isShown ? .isSelected : [])
+      if isShown {
+        Button("Close Terminal", systemImage: "xmark") { if shell.command == nil { session.end(shell.id) } else { closing = shell } }
+          .labelStyle(.iconOnly).imageScale(.small).opacity(0.65).help("Close this terminal")
+      }
+    }
+    .buttonStyle(.plain).font(.callout).padding(.horizontal, 10).padding(.vertical, 5).background(isShown ? Color(hex: 0x1f3c4d) : .clear, in: .rect(cornerRadius: 7))
+  }
+}
+
 struct SessionView: View {
   let session: Session
   let model: Model
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      if session.inTerminal { Hosted(view: session.terminal.view).padding(6).background(Color(hex: 0x081722)) } // the color in terminal.html
+      if session.inTerminal {
+        VStack(spacing: 0) {
+          if !session.shells.isEmpty { Tabs(session: session) }
+          Hosted(view: session.terminal.view).padding(6)
+        }.background(Color(hex: 0x081722)) // the color in terminal.html
+      }
       else { Hosted(view: session.screen).background(.black) }
       if session.hasPicture || session.inTerminal {
         if let message { Toast(message: message, isWaiting: session.note == nil) }
