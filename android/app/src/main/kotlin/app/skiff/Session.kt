@@ -107,6 +107,9 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     val screen = ScreenView(context) { channel, message -> link.send(channel, message) }
     val typing = Typing(context, ::text, ::key)
     val terminal by lazy { terminalPage(context) }
+    val macFiles = MacFiles(context, mac, { link }) { note = it }
+    /** While this covers the screen, typing isn't for the Mac. */
+    val isCovered get() = macFiles.isOpen
     private val link: Link = Link(context, fleet, mac.id, key, take, screen.surface, this)
 
     /** [isDone] means that the user is done, rather than only away for a moment. */
@@ -115,6 +118,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         Alerts.watching = null
         if (hasSound) hush()
         sender?.cancel()
+        macFiles.close(isDone)
         fun release() {
             link.close()
             screen.release()
@@ -129,7 +133,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         this.status = status
         wantsClipboard = false
         watch()
-        if (status != Link.Status.Connected) { sender?.lost(); return }
+        if (status != Link.Status.Connected) { sender?.lost(); macFiles.lost(); return }
         if (note == LIMITED) note = null
         knowsShells = false
         if (inTerminal) attachTerminal()
@@ -151,6 +155,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             "note" -> { note = message.optString("s"); wantsClipboard = false }
             "clip" -> if (wantsClipboard) { wantsClipboard = false; keep(message.optString("s"), message.optBoolean("on")) }
             "terminals" -> list(message.optJSONArray("d").objects().map { Shell(it.getInt("n"), it.optString("s"), it.optString("b").ifEmpty { null }, it.optBoolean("on")) })
+            "can" -> message.optJSONArray("m")?.let { can -> for (n in 0 until can.length()) when (can.optString(n)) { "browse" -> macFiles.connected() } }
             "alerts" -> {
                 alertKey = message.optString("s")
                 if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
@@ -209,12 +214,14 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     fun toggle(modifier: String) { modifiers = if (modifier in modifiers) modifiers - modifier else modifiers + modifier }
 
     private fun text(text: String) {
+        if (isCovered) return
         if (!fitsMessage(text)) { note = TOO_LONG; return }
         if (modifiers.isNotEmpty() && text.length == 1) return key(text, emptyList())
         if (inTerminal) type(text.replace("\n", "\r").toByteArray()) else control("text") { put("s", text) }
     }
 
     fun key(name: String, held: List<String> = emptyList()) {
+        if (isCovered) return
         val all = (modifiers + held).distinct()
         modifiers = emptyList()
         if (inTerminal) type(Typing.terminalBytes(name, all)) else control("key") { put("s", name).put("m", JSONArray(all)) }

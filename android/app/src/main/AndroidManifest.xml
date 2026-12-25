@@ -32,6 +32,9 @@
             </intent-filter>
         </activity>
         <activity-alias android:name="app.skiff.AlertTap" android:exported="false" android:targetActivity=".MainActivity" />
+        <provider android:name=".OpenFiles" android:authorities="${applicationId}.files" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/open" />
+        </provider>
         <service android:name=".AlertService" android:exported="false">
             <intent-filter><action android:name="org.unifiedpush.android.connector.PUSH_EVENT" /></intent-filter>
         </service>

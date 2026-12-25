@@ -25,6 +25,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public var onTerminalShown: (_ id: Int, _ isLive: Bool, _ request: Int?) -> Void = { _, _, _ in }
   /// False if the other Mac's Skiff is too old for several.
   public private(set) var knowsTerminals = false
+  /// The channels that the other Mac lets this device open.
+  public private(set) var can: [String] = []
   /// Called on a background thread.
   public var onSound: (Data) -> Void { get { heard.withLockUnchecked { $0 } } set { heard.withLockUnchecked { $0 = newValue } } }
   private let heard = OSAllocatedUnfairLock<(Data) -> Void>(uncheckedState: { _ in })
@@ -127,6 +129,21 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     sender.send(files, onProgress: onProgress, onDone: onDone)
   }
 
+  /// `onMessage` is called on a background thread.
+  public func open(_ label: String, onMessage: @escaping (_ data: Data, _ isBinary: Bool) -> Void) -> ((_ data: Data, _ isBinary: Bool) -> Bool)? {
+    guard can.contains(label), let channel = peer?.dataChannel(forLabel: label, configuration: RTCDataChannelConfiguration()) else { return nil }
+    let ear = Ear(onMessage)
+    channel.delegate = ear
+    return { data, isBinary in withExtendedLifetime(ear) { channel.readyState == .open && channel.sendData(RTCDataBuffer(data: data, isBinary: isBinary)) } }
+  }
+
+  private final class Ear: NSObject, RTCDataChannelDelegate {
+    private let onMessage: (Data, Bool) -> Void
+    init(_ onMessage: @escaping (Data, Bool) -> Void) { self.onMessage = onMessage }
+    func dataChannelDidChangeState(_ channel: RTCDataChannel) {}
+    func dataChannel(_ channel: RTCDataChannel, didReceiveMessageWith buffer: RTCDataBuffer) { onMessage(buffer.data, buffer.isBinary) }
+  }
+
   private func drop() {
     timer?.invalidate(); timer = nil
     track?.remove(self); track = nil
@@ -134,6 +151,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     channels.values.forEach { $0.delegate = nil }
     channels = [:]
     knowsTerminals = false
+    can = []
     peer?.delegate = nil; peer?.close(); peer = nil
     id = ""
     isOpen = false
@@ -275,6 +293,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
     case "terminals":
       knowsTerminals = true
       onTerminals((m.d ?? []).map { Shell(id: $0.n, folder: $0.s, command: $0.b, needsUser: $0.on == true) })
+    case "can": can = m.m ?? []
     case "clip": if awaitsClipboard, let text = m.s { awaitsClipboard = false; onClipboard(text, m.on == true) }
     case "note": onNote(m.s ?? "")
     case "bye": goodbye(m.s)

@@ -83,6 +83,21 @@ class Link(
         runCatching { channels[channel]?.send(DataChannel.Buffer(ByteBuffer.wrap(bytes), binary)) }.getOrNull() == true
     }
 
+    /** A channel of this device's own, for a Mac that said it `can`. [onMessage] comes on WebRTC's own thread and must not send from there. */
+    fun open(label: String, onMessage: (bytes: ByteArray, isBinary: Boolean) -> Unit, onOpen: () -> Unit) {
+        val channel = peer?.createDataChannel(label, DataChannel.Init()) ?: return
+        val mine = id
+        var isKnown = false
+        fun check() { if (id == mine && !isKnown && canSend(label)) { isKnown = true; onOpen() } }
+        synchronized(sending) { channels = channels + (label to channel) }
+        channel.registerObserver(object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previous: Long) {}
+            override fun onStateChange() { main.post(::check) }
+            override fun onMessage(buffer: DataChannel.Buffer) = onMessage(ByteArray(buffer.data.remaining()).also(buffer.data::get), buffer.binary)
+        })
+        check()
+    }
+
     fun canSend(channel: String) = synchronized(sending) { runCatching { channels[channel]?.state() == DataChannel.State.OPEN }.getOrDefault(false) }
 
     fun waiting(channel: String) = synchronized(sending) { runCatching { channels[channel]?.bufferedAmount() }.getOrNull() ?: 0 }

@@ -34,6 +34,9 @@ final class Terminals {
     }
   }
 
+  /// Where the one used last is, or nil if there is none.
+  var folder: String? { queue.sync { (all.first { $0.number == last } ?? all.last)?.state.path } }
+
   func close(_ number: Int) {
     queue.async { [self] in
       remove(number)

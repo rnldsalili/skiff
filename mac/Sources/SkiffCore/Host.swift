@@ -71,6 +71,7 @@ public struct Desk {
   public var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
   public var clipboard = NSPasteboard.general
   public var downloads = URL.downloadsDirectory
+  public var home = URL.homeDirectory
   /// ⌃⌘Q. Looking up the key needs the main thread, so this must not run on it.
   public var lock: () -> Void = { DispatchQueue.global().async { Input().key("q", modifiers: ["cmd", "ctrl"]) } }
   public var mission: () -> Void = { NSWorkspace.shared.open(URL(filePath: "/System/Applications/Mission Control.app")) }
