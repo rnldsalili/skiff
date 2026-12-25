@@ -71,6 +71,8 @@ public struct Desk {
   public var post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }
   public var clipboard = NSPasteboard.general
   public var downloads = URL.downloadsDirectory
+  /// Not in backups, and without a space, which some programs trip over.
+  public var pictures = URL.cachesDirectory.appending(path: "app.skiff.mac/pictures")
   /// ⌃⌘Q. Looking up the key needs the main thread, so this must not run on it.
   public var lock: () -> Void = { DispatchQueue.global().async { Input().key("q", modifiers: ["cmd", "ctrl"]) } }
   public var mission: () -> Void = { NSWorkspace.shared.open(URL(filePath: "/System/Applications/Mission Control.app")) }
@@ -89,6 +91,7 @@ public final class SkiffHost {
 
   private let fleet: Fleet
   private let terminals = Terminals(first: .random(in: 1...1_000_000) * 1000), alerts: Alerts
+  private lazy var stills = Stills(folder: desk.pictures)
   private var session: Session?
   private var awake: Assertion?
   private var lockLater: DispatchWorkItem?
@@ -112,6 +115,7 @@ public final class SkiffHost {
     guard !isAllowed else { return }
     isAllowed = true
     awake = Assertion(kIOPMAssertionTypePreventSystemSleep) // only holds on mains power
+    _ = stills // deletes old pictures
     fleet.need(.control, true)
     report()
   }
@@ -120,6 +124,7 @@ public final class SkiffHost {
     guard isAllowed else { return }
     isAllowed = false
     session?.end(.off)
+    stills.clear()
     lockLater?.cancel()
     awake = nil
     fleet.need(.control, false)
@@ -150,7 +155,7 @@ public final class SkiffHost {
       if signal.take != true { return refuse(.busy) }
       session.end(.taken)
     } else { session?.end(.lost) }
-    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminals: terminals, alerts: alerts, desk: desk) { [fleet] signal in
+    let new = Session(id: signal.s, controller: device, ice: ice ?? [], terminals: terminals, alerts: alerts, stills: stills, desk: desk) { [fleet] signal in
       if Thread.isMainThread { fleet.signal(signal, to: device.id) } else { DispatchQueue.main.async { fleet.signal(signal, to: device.id) } }
     }
     new.onConnected = { [weak self, weak new] in

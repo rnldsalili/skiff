@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import WebRTC
 import XCTest
 @testable import SkiffCore
 
@@ -182,6 +183,92 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(try Data(contentsOf: folder.appending(path: "in/source.bin")), bytes)
     XCTAssertEqual(shares.last, 1)
     XCTAssertTrue(results[1].contains("Compress"), results[1])
+  }
+
+  private func image(_ width: Int, _ height: Int) -> CGImage {
+    let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    c.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    return c.makeImage()!
+  }
+  private func save(_ stills: Stills, _ id: Int, for device: String = "phone", _ strokes: [String] = []) -> Result<URL, Error> {
+    let done = expectation(description: "answered")
+    var answer: Result<URL, Error>!
+    stills.save(id, for: device, strokes: strokes) { answer = $0; done.fulfill() }
+    wait(for: [done], timeout: 5)
+    return answer
+  }
+
+  func testAPictureForTheAgentIsPrivateAndCarriesTheDrawing() throws {
+    let place = folder.appending(path: "pictures"), stills = Stills(folder: place)
+    stills.hold(7, for: "phone") { self.image(400, 200) }
+    XCTAssertThrowsError(try save(stills, 8).get(), "another request")
+    XCTAssertThrowsError(try save(stills, 7, for: "other").get(), "another device")
+    XCTAssertThrowsError(try save(stills, 7, ["1,2 x,3"]).get())
+    let file = try save(stills, 7, ["1000,2000 9000,2000", "5000,8000"]).get()
+    XCTAssertEqual(file.deletingLastPathComponent().standardizedFileURL.path, place.standardizedFileURL.path)
+    func mode(_ url: URL) throws -> Int? { try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int }
+    XCTAssertEqual(try mode(file), 0o600)
+    XCTAssertEqual(try mode(place), 0o700)
+    let picture = NSBitmapImageRep(data: try Data(contentsOf: file))!
+    XCTAssertEqual([picture.pixelsWide, picture.pixelsHigh], [400, 200])
+    func red(_ x: Int, _ y: Int) -> Bool { picture.colorAt(x: x, y: y)!.redComponent > 0.8 }
+    XCTAssertTrue(red(200, 40), "the line near the top")
+    XCTAssertTrue(red(200, 160), "a single dot")
+    XCTAssertFalse(red(200, 100))
+    XCTAssertNotEqual(try save(stills, 7).get(), file, "again, if the answer got lost")
+    stills.hold(9, for: "phone") { self.image(20, 20) }
+    stills.forget(9, for: "other")
+    stills.forget(9, for: "phone")
+    XCTAssertThrowsError(try save(stills, 9).get(), "the user changed their mind")
+  }
+
+  func testOldPicturesAreDeletedAndNothingElse() throws {
+    for index in 0..<Stills.most + 5 {
+      let url = folder.appending(path: "screen-\(index).png")
+      try Data([1]).write(to: url)
+      try FileManager.default.setAttributes([.modificationDate: Date() - Double(index) * 60], ofItemAtPath: url.path)
+    }
+    try FileManager.default.setAttributes([.modificationDate: Date() - 8 * 86_400], ofItemAtPath: folder.appending(path: "screen-0.png").path)
+    let other = folder.appending(path: "mine.png")
+    try Data([1]).write(to: other)
+    try FileManager.default.setAttributes([.modificationDate: Date() - 30 * 86_400], ofItemAtPath: other.path)
+    let stills = Stills(folder: folder)
+    XCTAssertThrowsError(try save(stills, 1).get()) // waits for the cleaning
+    XCTAssertEqual(saved.count, Stills.most + 1)
+    XCTAssertTrue(saved.contains("mine.png") && saved.contains("screen-1.png") && !saved.contains("screen-0.png") && !saved.contains("screen-54.png"))
+  }
+
+  func testDrawingsFromTheOtherDeviceAreChecked() {
+    XCTAssertEqual(Stills.lines(["0,0 10000,5000", ""])?.map(\.count), [2])
+    for bad in ["10001,0", "-1,0", "1", "1,2,3", "nan,1", "1.5,2", "99999999999999999999,1"] { XCTAssertNil(Stills.lines([bad]), bad) }
+    XCTAssertNil(Stills.lines([String(repeating: "1,1 ", count: 20_001)]))
+    XCTAssertNil(Stills.lines(Array(repeating: "1,1", count: 1001)))
+  }
+
+  func testPathsAreSafeToType() {
+    XCTAssertEqual(Stills.typed("/Users/me/Library/Caches/a-1.png"), "/Users/me/Library/Caches/a-1.png")
+    XCTAssertEqual(Stills.typed("/Users/Zoë B$(id)'`;/a.png"), "/Users/Zoë\\ B\\$\\(id\\)\\'\\`\\;/a.png")
+    XCTAssertNil(Stills.typed("/Users/a\nb/c.png"))
+    XCTAssertNil(Stills.typed("/Users/a\u{1b}[201~/c.png"))
+  }
+
+  func testAStillHasEveryPixelOfTheChosenPart() {
+    _ = webRTCSettings
+    let factory = RTCPeerConnectionFactory(), feed = ScreenFeed(output: factory.videoSource(forScreenCast: true), pacer: Pacer())
+    XCTAssertNil(feed.still(of: CGRect(x: 0, y: 0, width: 100, height: 100)), "no picture yet")
+    var pixels: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 200, 100, kCVPixelFormatType_32BGRA, nil, &pixels)
+    CVPixelBufferLockBaseAddress(pixels!, [])
+    let row = CVPixelBufferGetBytesPerRow(pixels!), base = CVPixelBufferGetBaseAddress(pixels!)!
+    for y in 0..<100 { for x in 0..<200 { base.storeBytes(of: x >= 100 && y < 50 ? 0xffff0000 : 0xff0000ff, toByteOffset: y * row + x * 4, as: UInt32.self) } }
+    CVPixelBufferUnlockBaseAddress(pixels!, [])
+    feed.show(pixels!, scale: 2)
+    let corner = feed.still(of: CGRect(x: 50, y: -10, width: 80, height: 35)).map(NSBitmapImageRep.init(cgImage:))
+    XCTAssertEqual([corner?.pixelsWide, corner?.pixelsHigh], [100, 50], "only what is on the screen")
+    for (x, y) in [(0, 0), (99, 49)] { XCTAssertGreaterThan(corner?.colorAt(x: x, y: y)?.redComponent ?? 0, 0.9) }
+    XCTAssertNil(feed.still(of: CGRect(x: Double.nan, y: 0, width: 10, height: 10)))
+    XCTAssertNil(feed.still(of: CGRect(x: 0, y: 0, width: Double.infinity, height: 10)))
+    XCTAssertNil(feed.still(of: CGRect(x: 900, y: 0, width: 50, height: 50)))
   }
 
   func testSoundSurvivesTheTripAndLatePacketsDoNot() {

@@ -20,6 +20,13 @@ class Camera {
 
     val isReady get() = macW > 0 && width > 0
     val seen get() = Area(x, y, width / scale, height / scale)
+    /** What the user can see of the Mac's screen now, so without what the buttons cover. */
+    val visible: Area? get() {
+        if (!isReady) return null
+        val left = max(x, 0f)
+        val top = max(y, 0f)
+        return Area(left, top, min(x + width / scale, macW) - left, min(y + free / scale, macH) - top).takeIf { it.w >= 8 && it.h >= 8 }
+    }
     val aspect get() = width / free
     private var lastX = 0f
     private var lastY = 0f

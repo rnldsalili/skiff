@@ -2,6 +2,8 @@ package app.skiff
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.opengl.EGL14
 import android.opengl.EGLExt
@@ -10,6 +12,7 @@ import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.view.Choreographer
@@ -17,6 +20,7 @@ import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.PixelCopy
 import android.view.Surface
 import android.view.ViewConfiguration
 import android.widget.FrameLayout
@@ -80,6 +84,16 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
     fun setCovered(pixels: Int) { camera.setCovered(pixels.toFloat()); changed() }
     fun show(area: Area) { camera.show(area); changed(); sendMove() }
     fun showAll() { camera.showAll(); changed() }
+
+    fun copy(area: Area, then: (Bitmap?) -> Unit) {
+        val at = Rect(((area.x - camera.x) * camera.scale).roundToInt(), ((area.y - camera.y) * camera.scale).roundToInt(), 0, 0)
+        at.right = minOf(width, at.left + (area.w * camera.scale).roundToInt())
+        at.bottom = minOf(height, at.top + (area.h * camera.scale).roundToInt())
+        runCatching {
+            val picture = Bitmap.createBitmap(at.width(), at.height(), Bitmap.Config.ARGB_8888)
+            PixelCopy.request(video, at, picture, { result -> then(picture.takeIf { result == PixelCopy.SUCCESS }) }, Handler(Looper.getMainLooper()))
+        }.onFailure { then(null) }
+    }
 
     override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
         super.onSizeChanged(w, h, oldW, oldH)

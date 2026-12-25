@@ -25,6 +25,7 @@ import org.json.JSONObject
 import org.unifiedpush.android.connector.data.PushEndpoint
 import java.security.PrivateKey
 import kotlin.concurrent.thread
+import kotlin.random.Random
 
 data class Display(val number: Long, val name: String)
 
@@ -89,6 +90,8 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     @Volatile private var isHeld = false
     private var isLive = false
     private var abilities by mutableStateOf(emptySet<String>())
+    val canShow get() = "still" in abilities
+    var showing by mutableStateOf<Showing?>(null); private set
     var hasPicture by mutableStateOf(false); private set
     var displays by mutableStateOf(emptyList<Display>()); private set
     var display by mutableStateOf(0L); private set
@@ -120,7 +123,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         override fun tell(note: String) { this@Session.note = note }
     })
     /** Then an attached keyboard belongs to the text here. */
-    val isWriting get() = writing.isFocused
+    val isWriting get() = writing.isFocused || showing != null
     val terminal by lazy { terminalPage(context) }
     private val link: Link = Link(context, fleet, mac.id, key, take, screen.surface, this)
 
@@ -148,6 +151,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         if (status != Link.Status.Connected) {
             sender?.lost()
             writing.lost()
+            showing?.let { if (it.isSending) { it.isSending = false; note = Writing.LOST } }
             return
         }
         if (note == LIMITED) note = null
@@ -173,6 +177,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             "terminals" -> list(message.optJSONArray("d").objects().map { Shell(it.getInt("n"), it.optString("s"), it.optString("b").ifEmpty { null }, it.optBoolean("on")) })
             "can" -> abilities = message.optJSONArray("m")?.let { all -> (0 until all.length()).map(all::optString).toSet() }.orEmpty()
             "typed" -> writing.confirmed(message.optInt("c"), message.optBoolean("on"))
+            "still" -> gotStill(message)
             "alerts" -> {
                 alertKey = message.optString("s")
                 if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
@@ -213,6 +218,39 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     private fun typeOnScreen(lines: List<String>, andReturn: Boolean) = lines.withIndex().all { (index, line) ->
         (index == 0 || control("key") { put("s", "return").put("m", JSONArray(listOf("shift"))) }) && line.chunked(5000).all { part -> control("text") { put("s", part) } }
     } && (!andReturn || control("key") { put("s", "return").put("m", JSONArray()) })
+
+    fun startShowing() {
+        if (shells.isEmpty()) { note = "Open a terminal first and start your agent there."; return }
+        val area = screen.camera.visible ?: return
+        val id = Random.nextInt(1, Int.MAX_VALUE)
+        if (!control("still") { put("c", id).put("x", area.x).put("y", area.y).put("w", area.w).put("h", area.h) }) { note = Writing.LOST; return }
+        typing.close()
+        screen.copy(area) { picture ->
+            if (picture != null) showing = Showing(picture, likelyAgent(shells, shell), id) else { forgetStill(id); note = "Skiff couldn't take the picture. Try again." }
+        }
+    }
+
+    fun stopShowing() { showing?.let { forgetStill(it.id) }; showing = null }
+    private fun forgetStill(id: Int) { control("still") { put("c", id).put("on", false) } }
+
+    fun sendShown(andReturn: Boolean) {
+        val showing = showing ?: return
+        if (!fitsMessage(showing.text)) { note = Writing.TOO_LONG; return }
+        if (!control("still") { put("c", showing.id).put("on", true).put("m", JSONArray(showing.lines())) }) { note = Writing.LOST; return }
+        showing.andReturn = andReturn
+        showing.isSending = true
+        main.postDelayed({ if (this.showing === showing && showing.isSending) { showing.isSending = false; note = "Your Mac didn't answer. Try again." } }, 15_000)
+    }
+
+    private fun gotStill(message: JSONObject) {
+        val showing = showing?.takeIf { it.id == message.optInt("c") && it.isSending } ?: return
+        showing.isSending = false
+        val target = showing.target
+        if (!message.optBoolean("on") || target == null) { note = message.optString("s"); return }
+        stopShowing()
+        writing.sendOnceShown(target, listOf(message.optString("s"), showing.text), showing.andReturn)
+        showTerminal(true, target)
+    }
 
     private fun list(now: List<Shell>) {
         val isFirst = !knowsShells

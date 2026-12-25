@@ -21,12 +21,12 @@ import SkiffCore
   let link = MacLink(fleet: fleet, mac: mac.id)
   var status = MacLink.Status.connecting, size = CGSize.zero, displays: [MacLink.Shown] = [], shown = 0, note = "", clip: String?, terminal = "", shells: [MacLink.Shell] = [], shell = 0, packets = 0
   var frame: (width: Int, height: Int, tag: Int)?, sent: String?
-  var answers: [Int: Bool] = [:]
+  var answers: [Int: (isGood: Bool, text: String)] = [:]
   let lock = NSLock()
   link.onStatus = { status = $0; print("     status", $0) }
   link.onScreen = { size = $0; _ = $1 }
   link.onDisplays = { (shown, displays) = ($0, $1) }
-  link.onAnswer = { answers[$0] = $1 }
+  link.onAnswer = { answers[$0] = ($1, $2 ?? "") }
   link.onNote = { note = $0; print("     note", $0) }
   link.onClipboard = { text, _ in clip = text }
   link.onTerminal = { terminal += String(decoding: $0, as: UTF8.self) }
@@ -95,7 +95,20 @@ import SkiffCore
   await check("keeps typing meant for a closed one out of the first") { shell == first && terminal.contains("66x") && !terminal.contains("54x") }
   link.confirm(1, typedIn: first)
   link.confirm(2, typedIn: second)
-  await check("says whether typing arrived") { answers[1] == true && answers[2] == false }
+  await check("says whether typing arrived") { answers[1]?.isGood == true && answers[2]?.isGood == false }
+
+  link.keepStill(3, of: CGRect(x: 100, y: 50, width: 600, height: 400))
+  link.draw(["2000,2000 8000,2000 8000,8000 2000,8000 2000,2000"], onStill: 3)
+  link.draw([], onStill: 4)
+  await check("keeps a sharp picture with what was drawn on it") { answers[3]?.isGood == true }
+  await check("but only the one that was taken") { answers[4]?.isGood == false }
+  let path = answers[3]?.text ?? ""
+  print("     " + path)
+  let picture = NSImage(contentsOfFile: path.replacingOccurrences(of: "\\", with: ""))?.representations.first
+  await check("in the Mac’s full sharpness", within: 0) { picture?.pixelsWide == 1200 && picture?.pixelsHigh == 800 }
+  link.write(Data("\u{1b}[200~ls -l \(path)\u{1b}[201~".utf8))
+  link.write(Data("\r".utf8))
+  await check("under a path that the terminal understands") { terminal.contains("-rw-------") }
   link.leaveTerminal()
   link.showMissionControl()
 

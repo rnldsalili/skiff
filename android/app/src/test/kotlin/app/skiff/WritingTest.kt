@@ -170,4 +170,26 @@ class WritingTest {
         assertFalse("written before the number was known", drafts.rescue(setOf(2, 3), 2))
         assertEquals("two\nearly", drafts[2])
     }
+
+    @Test fun drawingsStayWithinWhatTheMacTakes() {
+        val showing = Showing(null, 1)
+        showing.draw(-0.5f, 0.5f, isStart = false)
+        assertEquals(emptyList<String>(), showing.lines())
+        showing.draw(-0.5f, 0.5f, isStart = true)
+        showing.draw(0.0001f, 0.5f, isStart = false)
+        showing.draw(1.5f, 0.75f, isStart = false)
+        assertEquals("near points add nothing", listOf("0,5000 10000,7500"), showing.lines())
+        repeat(600) { showing.draw(0.5f, 0.5f, isStart = true) }
+        repeat(40_000) { showing.draw((it % 2).toFloat(), 0.5f, isStart = false) }
+        assertTrue(showing.strokes.size <= 1000 && showing.strokes.sumOf { it.size } <= 20_000)
+        assertTrue(fitsMessage(showing.lines().joinToString("\",\"")))
+    }
+
+    @Test fun theTerminalWithAProgramIsSuggested() {
+        val shells = listOf(Shell(1, "~", null, false), Shell(2, "a", "Claude", false), Shell(3, "b", "Codex", false))
+        assertEquals(3, likelyAgent(shells, 3))
+        assertEquals(2, likelyAgent(shells, 1))
+        assertEquals(1, likelyAgent(shells.take(1), null))
+        assertNull(likelyAgent(emptyList(), 1))
+    }
 }

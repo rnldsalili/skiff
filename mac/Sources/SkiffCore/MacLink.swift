@@ -17,8 +17,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public var onScreen: (CGSize, Int) -> Void = { _, _ in }
   public var onDisplays: (_ shown: Int, _ all: [Shown]) -> Void = { _, _ in }
   public var onWindow: (CGRect) -> Void = { _ in }
-  /// Answers `confirm`.
-  public var onAnswer: (_ request: Int, _ isGood: Bool) -> Void = { _, _ in }
+  /// Answers `confirm` and `draw`. The text is a path or what went wrong.
+  public var onAnswer: (_ request: Int, _ isGood: Bool, _ text: String?) -> Void = { _, _, _ in }
   public var onNote: (String) -> Void = { _ in }
   public var onClipboard: (_ text: String, _ isSecret: Bool) -> Void = { _, _ in }
   public var onTerminal: (Data) -> Void = { _ in }
@@ -116,6 +116,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public func write(_ data: Data) { _ = send(data, on: "terminal", isBinary: true) }
   /// Asks whether what was typed so far went to that terminal.
   public func confirm(_ request: Int, typedIn id: Int) { toTerminal(Message(t: "typed", n: id, c: request)) }
+  public func keepStill(_ request: Int, of area: CGRect) { send(Message(t: "still", x: area.minX, y: area.minY, w: area.width, h: area.height, c: request)) }
+  public func draw(_ strokes: [String], onStill request: Int) { send(Message(t: "still", c: request, m: strokes, on: true)) }
   public func choose(display: Int) { send(Message(t: "display", n: display)) }
   public func showMissionControl() { send(Message(t: "do", s: "mission")) }
   public func lock() { send(Message(t: "do", s: "lock")) }
@@ -280,7 +282,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
       knowsTerminals = true
       onTerminals((m.d ?? []).map { Shell(id: $0.n, folder: $0.s, command: $0.b, needsUser: $0.on == true) })
     case "clip": if awaitsClipboard, let text = m.s { awaitsClipboard = false; onClipboard(text, m.on == true) }
-    case "typed": if let request = m.c { onAnswer(request, m.on == true) }
+    case "typed", "still": if let request = m.c { onAnswer(request, m.on == true, m.s) }
     case "note": onNote(m.s ?? "")
     case "bye": goodbye(m.s)
     default: break

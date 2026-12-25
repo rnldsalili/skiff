@@ -115,6 +115,8 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
                 .padding(top = if (hasTabs) TABS else 0.dp).padding(horizontal = 6.dp))
             if (hasTabs) Tabs(session, Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)))
         }
+        val showing = session.showing
+        if (showing != null) return@Box ShowToAgent(session, showing)
         if (hasContent) {
             val message = session.note ?: when (session.status) {
                 Link.Status.Connecting -> "Connecting to $mac…"
@@ -282,6 +284,7 @@ private fun Keys(modifier: Modifier, content: @Composable RowScope.() -> Unit) =
 private fun Shortcuts(session: Session) {
     for (shortcut in Shortcut.entries) Key(shortcut.label, shortcut.spoken, isBroad = true) { session.run(shortcut) }
     Key("write", "Write a longer text", session.writing.isOpen, isBroad = true) { session.writing.isOpen = !session.writing.isOpen }
+    if (session.canShow) Key("show", "Show this to a coding agent", isBroad = true, onClick = session::startShowing)
     Key("sound", "The Mac's sound", session.hasSound, isBroad = true, onClick = session::toggleSound)
     // From here, only the Mac's password gets back in.
     var isAsking by remember { mutableStateOf(false) }
@@ -367,6 +370,7 @@ private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> U
             val then = { action: () -> Unit -> { action(); onDone() } }
             Item(R.drawable.clip_send, "Send clipboard", "Puts what you copied here on the Mac", then(session::sendClipboard))
             Item(R.drawable.clip_get, "Get clipboard", "Puts what you copied on the Mac here", then(session::askForClipboard))
+            if (session.canShow && !session.inTerminal) Item(R.drawable.show, "Show to an agent", "Draw on what you see and send it to a program in a terminal", then(session::startShowing))
             Item(R.drawable.file, "Send files", "They go to the Downloads folder on the Mac", then(onPickFiles))
             Item(R.drawable.sound, if (session.hasSound) "Turn sound off" else "Turn sound on", if (session.hasSound) "Stops playing the Mac's sound here" else "Plays the Mac's sound here", then(session::toggleSound))
             if (session.alertKey != null) Item(R.drawable.bell, if (session.hasAlerts) "Turn alerts off" else "Turn alerts on", "For the terminal, when a long command ends or a program needs you", then(onAlerts))

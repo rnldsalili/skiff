@@ -57,6 +57,19 @@ public final class ScreenFeed {
     queue.async { self.isPaused = paused; paused ? self.next?.cancel() : self.changed(1) }
   }
 
+  /// Straight from macOS, so without the losses of video. `area` is in points, and what lies outside the screen is left out.
+  func still(of area: CGRect) -> CGImage? {
+    queue.sync {
+      guard let latest, [area.minX, area.minY, area.width, area.height].allSatisfy({ $0.isFinite && abs($0) < 100_000 }) else { return nil }
+      let whole = CGRect(x: 0, y: 0, width: CVPixelBufferGetWidth(latest), height: CVPixelBufferGetHeight(latest))
+      let part = CGRect(x: area.minX * scale, y: area.minY * scale, width: area.width * scale, height: area.height * scale).integral.intersection(whole)
+      guard part.width >= 16, part.height >= 16 else { return nil }
+      // Core Image counts y upwards from the bottom.
+      let flipped = CGRect(x: part.minX, y: whole.height - part.maxY, width: part.width, height: part.height)
+      return context.createCGImage(CIImage(cvPixelBuffer: latest, options: [.colorSpace: NSNull()]), from: flipped, format: .BGRA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB), deferred: false)
+    }
+  }
+
   public func expectChange() { queue.async { self.lastInput = nowMs() } }
 
   public func stop() { queue.sync { next?.cancel(); latest = nil; view = nil } }

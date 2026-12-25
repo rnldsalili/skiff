@@ -14,7 +14,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   var onEnd: (End, _ wasConnected: Bool) -> Void = { _, _ in }
 
   private let signal: (Signal) -> Void
-  private let terminals: Terminals, alerts: Alerts, desk: Desk
+  private let terminals: Terminals, alerts: Alerts, stills: Stills, desk: Desk
   private let pacer = Pacer(), input = Input(), files: FileReceiver
   private let work = DispatchQueue(label: "app.skiff.input", qos: .userInteractive)
   private let factory: RTCPeerConnectionFactory
@@ -30,8 +30,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   private var isListening = false // only on the work queue
   private static let noConstraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 
-  init(id: String, controller: Fleet.Device, ice: [RTCIceServer], terminals: Terminals, alerts: Alerts, desk: Desk, signal: @escaping (Signal) -> Void) {
-    (self.id, self.controller, self.terminals, self.alerts, self.desk, self.signal) = (id, controller, terminals, alerts, desk, signal)
+  init(id: String, controller: Fleet.Device, ice: [RTCIceServer], terminals: Terminals, alerts: Alerts, stills: Stills, desk: Desk, signal: @escaping (Signal) -> Void) {
+    (self.id, self.controller, self.terminals, self.alerts, self.stills, self.desk, self.signal) = (id, controller, terminals, alerts, stills, desk, signal)
     factory = RTCPeerConnectionFactory(encoderFactory: EncoderFactory(pacer: pacer), decoderFactory: nil)
     let source = factory.videoSource(forScreenCast: true)
     feed = ScreenFeed(output: source, pacer: pacer)
@@ -121,7 +121,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       if !CGPreflightScreenCaptureAccess() { note("To see your Mac’s screen, allow Skiff on it under System Settings > Privacy & Security > Screen & System Audio Recording.") }
     } else { choose(nil) }
     say(Message(t: "alerts", s: alerts.key, on: alerts.reaches(controller.id)))
-    say(Message(t: "can", m: ["typed"]))
+    say(Message(t: "can", m: ["typed", "still"]))
     terminals.listen { [weak self] in self?.say(Message(t: "terminals", d: $0)) }
     onConnected()
   }
@@ -166,6 +166,22 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     say(Message(t: "clip", s: text, on: Clipboard.isSecret(desk.clipboard)))
   }
 
+  /// First which part of the screen to keep, and later what to draw on it, or that the user changed their mind.
+  private func still(_ m: Message) {
+    guard let id = m.c else { return }
+    if m.on == true {
+      return stills.save(id, for: controller.id, strokes: m.m ?? []) { [weak self] result in
+        let path = Result { try Stills.typed(result.get().path) ?? { throw Problem("Your Mac couldn’t save the picture. Try again.") }() }
+        switch path {
+        case .success(let path): self?.say(Message(t: "still", c: id, s: path, on: true))
+        case .failure(let error): self?.say(Message(t: "still", c: id, s: error.plain("Your Mac couldn’t save the picture. Try again."), on: false))
+        }
+      }
+    }
+    if m.on == false { return stills.forget(id, for: controller.id) }
+    stills.hold(id, for: controller.id) { [feed] in feed.still(of: CGRect(x: m.x ?? .nan, y: m.y ?? .nan, width: m.w ?? .nan, height: m.h ?? .nan)) }
+  }
+
   /// Devices that know several terminals say so by asking for one on the terminal's own channel.
   private func handle(_ m: Message, isNamed: Bool = false) {
     let display = shown.withLock { $0 }
@@ -201,6 +217,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     case "typed":
       let answer = { [weak self] in _ = self?.say(Message(t: "typed", c: m.c, on: $0)) }
       if let number = m.n { line.confirm(number, answer) } else { answer(true) }
+    case "still": still(m)
     case "close": if let number = m.n { terminals.close(number) }
     case "resize": line.resize(cols: cells(m.w, 80), rows: cells(m.h, 24))
     case "display": DispatchQueue.main.async { [weak self] in self?.choose(m.n) }

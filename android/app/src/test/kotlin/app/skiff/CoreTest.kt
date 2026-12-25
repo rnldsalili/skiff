@@ -238,6 +238,18 @@ class CoreTest {
         assertEquals("reconnecting keeps the zoom", zoomed, camera.seen)
     }
 
+    @Test fun aPictureLeavesOutTheButtonsAndTheBlackEdges() {
+        val camera = Camera()
+        assertNull(camera.visible)
+        camera.apply { setPhone(1080f, 2400f); setCovered(200f); setMac(1512f, 982f, 0f, 0f) }
+        assertEquals("all of the Mac, without what is above and below", Area(0f, 0f, 1512f, 982f), camera.visible)
+        camera.pinch(6f, 0f, 1100f, 0f, 0f)
+        val part = camera.visible!!
+        assertEquals(1080f / camera.scale, part.w, 0.5f)
+        assertTrue(part.x >= 0 && part.y >= 0 && part.x + part.w <= 1512.01f && part.y + part.h <= 982.01f)
+        assertTrue("nothing from under the buttons", (part.y + part.h - camera.y) * camera.scale <= 2200.5f)
+    }
+
     @Test fun aMouseReachesEveryCornerWhenZoomedIn() {
         val camera = Camera().apply { setPhone(1000f, 1100f); setCovered(100f); setMac(1500f, 1000f, 0f, 0f) }
         camera.point(500f, 0f)

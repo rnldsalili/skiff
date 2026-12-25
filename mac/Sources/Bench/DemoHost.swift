@@ -50,6 +50,7 @@ func runDemoHost(url: String, setup: String, folder: URL) -> Never {
   let clipboard = NSPasteboard(name: .init("app.skiff.demo.\(ProcessInfo.processInfo.processIdentifier)"))
   host.desk.clipboard = clipboard
   host.desk.downloads = folder.appending(path: "Downloads")
+  host.desk.pictures = folder.appending(path: "Pictures of the screen")
   host.desk.lock = { print("lock") }
   host.desk.mission = { print("mission") }
   host.locksAfterwards = true
