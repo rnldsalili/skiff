@@ -121,10 +121,10 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         return true
     }
 
-    /** An attached keyboard always types on the Mac, whatever was clicked last. */
+    /** An attached keyboard types on the Mac, whatever was clicked last, unless the user is writing a message here. */
     @SuppressLint("RestrictedApi") // lint mistakes this public Activity method for an internal one of androidx.core
     override fun dispatchKeyEvent(event: KeyEvent) =
-        session?.takeIf { it.status == Link.Status.Connected }?.typing?.dispatchKeyEvent(event) == true || super.dispatchKeyEvent(event)
+        session?.takeIf { it.status == Link.Status.Connected && !it.isWriting }?.typing?.dispatchKeyEvent(event) == true || super.dispatchKeyEvent(event)
 
     override fun onConfigurationChanged(new: Configuration) {
         super.onConfigurationChanged(new)

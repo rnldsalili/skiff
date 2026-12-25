@@ -87,6 +87,8 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     private var asked: Int? = null
     @Volatile private var request = 0
     @Volatile private var isHeld = false
+    private var isLive = false
+    private var abilities by mutableStateOf(emptySet<String>())
     var hasPicture by mutableStateOf(false); private set
     var displays by mutableStateOf(emptyList<Display>()); private set
     var display by mutableStateOf(0L); private set
@@ -106,6 +108,19 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     private val main = Handler(Looper.getMainLooper())
     val screen = ScreenView(context) { channel, message -> link.send(channel, message) }
     val typing = Typing(context, ::text, ::key)
+    val writing: Writing = Writing(Drafts.of(mac.id), object : Wire {
+        override val place get() = if (inTerminal) shell ?: 0 else SCREEN
+        override val isReady get() = status == Link.Status.Connected && (!inTerminal || !isHeld && (isLive || !knowsShells && shells.isEmpty()))
+        override val confirms get() = "typed" in abilities
+        override fun askForMode(id: Int) = terminal.evaluateJavascript("ask($id)", null)
+        override fun type(bytes: ByteArray) = this@Session.type(bytes)
+        override fun typeOnScreen(lines: List<String>, andReturn: Boolean) = this@Session.typeOnScreen(lines, andReturn)
+        override fun confirm(id: Int, place: Int) = if (place == SCREEN) control("typed") { put("c", id) } else toTerminal("typed") { put("n", place).put("c", id) }
+        override fun later(milliseconds: Long, action: () -> Unit) { main.postDelayed(action, milliseconds) }
+        override fun tell(note: String) { this@Session.note = note }
+    })
+    /** Then an attached keyboard belongs to the text here. */
+    val isWriting get() = writing.isFocused
     val terminal by lazy { terminalPage(context) }
     private val link: Link = Link(context, fleet, mac.id, key, take, screen.surface, this)
 
@@ -129,7 +144,12 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         this.status = status
         wantsClipboard = false
         watch()
-        if (status != Link.Status.Connected) { sender?.lost(); return }
+        isLive = false
+        if (status != Link.Status.Connected) {
+            sender?.lost()
+            writing.lost()
+            return
+        }
         if (note == LIMITED) note = null
         knowsShells = false
         if (inTerminal) attachTerminal()
@@ -151,6 +171,8 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             "note" -> { note = message.optString("s"); wantsClipboard = false }
             "clip" -> if (wantsClipboard) { wantsClipboard = false; keep(message.optString("s"), message.optBoolean("on")) }
             "terminals" -> list(message.optJSONArray("d").objects().map { Shell(it.getInt("n"), it.optString("s"), it.optString("b").ifEmpty { null }, it.optBoolean("on")) })
+            "can" -> abilities = message.optJSONArray("m")?.let { all -> (0 until all.length()).map(all::optString).toSet() }.orEmpty()
+            "typed" -> writing.confirmed(message.optInt("c"), message.optBoolean("on"))
             "alerts" -> {
                 alertKey = message.optString("s")
                 if (hasAlerts) askForAlerts() else if (message.optBoolean("on")) control("alerts") { put("on", false) }
@@ -170,10 +192,13 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         val number = message.optInt("n")
         val isLive = message.optBoolean("on")
         terminal.evaluateJavascript(if (isLive) "live()" else "replay()", null)
-        if (isLive) return letTypeSoon(number)
+        this.isLive = isLive
+        if (isLive) { letTypeSoon(number); return writing.shown() }
         shell = number
         watch()
-        if (isAnother(asked, number)) { isHeld = true; note = "That terminal is closed. This is another one." }
+        val isMoved = writing.rescue(shells.map(Shell::number).toSet())
+        if (isMoved) { note = "That terminal is closed. What you wrote for it is in the writing box here."; writing.isOpen = true }
+        if (isAnother(asked, number)) { isHeld = true; if (!isMoved) note = "That terminal is closed. This is another one." }
     }
 
     /** What the user types when a terminal ends by itself was meant for that one, so for a second it goes nowhere. */
@@ -182,7 +207,12 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         if (isHeld) main.postDelayed({ if (mine == request) { toTerminal("type") { put("n", number) }; isHeld = false } }, 1000)
     }
 
-    private fun type(bytes: ByteArray) { if (!isHeld) link.send("terminal", bytes) }
+    private fun type(bytes: ByteArray) = !isHeld && link.send("terminal", bytes)
+
+    /** Return with Shift starts a new line where Return alone would send. */
+    private fun typeOnScreen(lines: List<String>, andReturn: Boolean) = lines.withIndex().all { (index, line) ->
+        (index == 0 || control("key") { put("s", "return").put("m", JSONArray(listOf("shift"))) }) && line.chunked(5000).all { part -> control("text") { put("s", part) } }
+    } && (!andReturn || control("key") { put("s", "return").put("m", JSONArray()) })
 
     private fun list(now: List<Shell>) {
         val isFirst = !knowsShells
@@ -199,10 +229,11 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     }
 
     fun openTerminal() = attachTerminal(NEW)
-    fun closeTerminal(shell: Shell) = toTerminal("close") { put("n", shell.number) }
+    fun openKeyboard() { writing.isOpen = false; typing.open() }
+    fun closeTerminal(shell: Shell) { toTerminal("close") { put("n", shell.number) } }
 
     /** On the channel that typing takes, so that no key can end up in another terminal. Older Macs would type it into their only one. */
-    private fun toTerminal(type: String, fill: JSONObject.() -> Unit) { link.send(if (knowsShells) "terminal" else "control", JSONObject().put("t", type).apply(fill)) }
+    private fun toTerminal(type: String, fill: JSONObject.() -> Unit) = link.send(if (knowsShells) "terminal" else "control", JSONObject().put("t", type).apply(fill))
 
     private fun control(type: String, fill: JSONObject.() -> Unit = {}) = link.send("control", JSONObject().put("t", type).apply(fill))
 
@@ -368,6 +399,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         request++
         asked = number
         isHeld = false
+        isLive = false
         terminal.evaluateJavascript("${if (knowsShells) "leave" else "clear"}($request)", null) // the Mac replays the recent output
         toTerminal("terminal") { put("on", true).putOpt("n", number).put("c", request).put("w", cols).put("h", rows) }
     }
@@ -383,6 +415,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             object {
                 @JavascriptInterface fun ready(cols: Int, rows: Int) { post { terminalSize = cols to rows; if (inTerminal) attachTerminal() } }
                 @JavascriptInterface fun write(text: String, request: Int) { if (request == this@Session.request) type(text.toByteArray()) }
+                @JavascriptInterface fun mode(id: Int, marksPaste: Boolean) { post { writing.modeIs(id, marksPaste) } }
                 @JavascriptInterface fun resize(cols: Int, rows: Int) {
                     post { if (terminalSize != null) { terminalSize = cols to rows; toTerminal("resize") { put("w", cols).put("h", rows) } } }
                 }

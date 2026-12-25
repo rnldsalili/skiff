@@ -21,10 +21,12 @@ import SkiffCore
   let link = MacLink(fleet: fleet, mac: mac.id)
   var status = MacLink.Status.connecting, size = CGSize.zero, displays: [MacLink.Shown] = [], shown = 0, note = "", clip: String?, terminal = "", shells: [MacLink.Shell] = [], shell = 0, packets = 0
   var frame: (width: Int, height: Int, tag: Int)?, sent: String?
+  var answers: [Int: Bool] = [:]
   let lock = NSLock()
   link.onStatus = { status = $0; print("     status", $0) }
   link.onScreen = { size = $0; _ = $1 }
   link.onDisplays = { (shown, displays) = ($0, $1) }
+  link.onAnswer = { answers[$0] = $1 }
   link.onNote = { note = $0; print("     note", $0) }
   link.onClipboard = { text, _ in clip = text }
   link.onTerminal = { terminal += String(decoding: $0, as: UTF8.self) }
@@ -91,6 +93,9 @@ import SkiffCore
   link.type(in: first)
   link.write(Data("echo $((6*11))x\n".utf8))
   await check("keeps typing meant for a closed one out of the first") { shell == first && terminal.contains("66x") && !terminal.contains("54x") }
+  link.confirm(1, typedIn: first)
+  link.confirm(2, typedIn: second)
+  await check("says whether typing arrived") { answers[1] == true && answers[2] == false }
   link.leaveTerminal()
   link.showMissionControl()
 

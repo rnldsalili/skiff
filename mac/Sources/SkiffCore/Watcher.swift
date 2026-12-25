@@ -10,8 +10,11 @@ final class Watcher {
   /// The shell's folder and what it runs, soon after each output and once more when it has been quiet.
   var onLook: (_ path: String?, _ command: String?) -> Void = { _, _ in }
 
-  private enum Place { case text, escape, report, ending }
+  private enum Place { case text, escape, mode, report, ending }
   private struct Command { let name: String, began: Date; var leader: pid_t = 0, status: Int?, hasReported = false }
+
+  /// Whether the program told the terminal to mark pasted text, so that line breaks in it don't count as Return.
+  private(set) var marksPaste = false
 
   private let queue: DispatchQueue
   private var place = Place.text, report: [UInt8] = []
@@ -31,7 +34,7 @@ final class Watcher {
   deinit { exitSource.cancel() }
 
   func start(shell: pid_t, terminal: Int32) { (self.shell, self.terminal) = (shell, terminal) }
-  func stop() { (shell, terminal, command, waiting, records, place) = (0, -1, nil, nil, [:], .text) }
+  func stop() { (shell, terminal, command, waiting, records, place, marksPaste) = (0, -1, nil, nil, [:], .text, false) }
 
   func read(_ data: Data) {
     data.withUnsafeBytes { bytes in
@@ -44,7 +47,11 @@ final class Watcher {
           at = UnsafeRawPointer(escape) - bytes.baseAddress!
           place = .escape
         case .escape:
-          if byte == UInt8(ascii: "]") { (place, report) = (.report, []) } else if byte != 0x1b { place = .text }
+          if byte == UInt8(ascii: "]") { (place, report) = (.report, []) } else if byte == UInt8(ascii: "[") { (place, report) = (.mode, []) }
+          else if byte != 0x1b { place = .text }
+          if byte == UInt8(ascii: "c") { marksPaste = false }
+        case .mode:
+          if byte == 0x1b { place = .escape } else if (0x40...0x7e).contains(byte) || report.count >= 64 { place = .text; modeChanged(byte) } else { report.append(byte) }
         case .report:
           if byte == 0x07 { finishReport() } else if byte == 0x1b { place = .ending }
           else if byte == 0x18 || byte == 0x1a || report.count >= 4096 { place = .text } else { report.append(byte) }
@@ -55,6 +62,11 @@ final class Watcher {
       }
     }
     lookSoon()
+  }
+
+  private func modeChanged(_ last: UInt8) {
+    guard last == UInt8(ascii: "h") || last == UInt8(ascii: "l"), report.first == UInt8(ascii: "?") else { return }
+    if report.dropFirst().split(separator: UInt8(ascii: ";")).contains(where: { $0.elementsEqual("2004".utf8) }) { marksPaste = last == UInt8(ascii: "h") }
   }
 
   private func finishReport() {

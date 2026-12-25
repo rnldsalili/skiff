@@ -28,6 +28,8 @@
   function leave(next) { request = next; isMuted = true; }
   function replay() { isMuted = true; term.write("\x1bc"); }
   function live() { const mine = request; term.write("", () => { if (mine === request) isMuted = false; }); }
+  // Only after what has arrived so far, because the program may just have said it.
+  function ask(id) { term.write("", () => skiff.mode(id, term.modes.bracketedPasteMode)); }
   term.onResize(({ cols, rows }) => skiff.resize(cols, rows));
   addEventListener("resize", () => fit.fit());
   // base64, because raw bytes may split a character in two

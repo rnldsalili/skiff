@@ -136,7 +136,8 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
             ) {
                 Column(Modifier.imePadding().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))) {
-                    Dock(session, { hasMore = true }, onClose)
+                    if (session.writing.isOpen) WritingBox(session)
+                    if (!session.writing.isOpen || !WindowInsets.isImeVisible) Dock(session, { hasMore = true }, onClose)
                 }
             }
         }
@@ -243,6 +244,7 @@ private fun Dock(session: Session, onMore: () -> Unit, onClose: () -> Unit) {
     if (isTyping || session.inTerminal) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Keys(Modifier.weight(1f)) { TypingKeys(session) }
+            if (isTyping) Action(R.drawable.write, "Write a longer text", true, Modifier.width(48.dp), showsLabel = false) { session.writing.isOpen = true }
             if (isTyping) Action(R.drawable.keyboard_hide, "Hide keyboard", true, Modifier.width(56.dp), showsLabel = false) { session.typing.close() }
         }
     }
@@ -263,8 +265,9 @@ private fun Dock(session: Session, onMore: () -> Unit, onClose: () -> Unit) {
 @Composable
 private fun Actions(session: Session, isTyping: Boolean, isWide: Boolean, showsLabels: Boolean, each: Modifier = Modifier, onMore: () -> Unit, onClose: () -> Unit) {
     if (isTyping) Action(R.drawable.keyboard_hide, "Keyboard", isWide, each, showsLabels) { session.typing.close() }
-    else Action(R.drawable.keyboard, "Keyboard", isWide, each, showsLabels) { session.typing.open() }
+    else Action(R.drawable.keyboard, "Keyboard", isWide, each, showsLabels, session::openKeyboard)
     if (!session.inTerminal) Action(R.drawable.fit, "Fit window", isWide, each, showsLabels, session::fitWindow)
+    if (session.inTerminal) Action(R.drawable.write, "Write", isWide, each, showsLabels) { session.writing.isOpen = !session.writing.isOpen }
     if (session.inTerminal) Action(R.drawable.laptop, "Screen", isWide, each, showsLabels) { session.showTerminal(false) }
     else Action(R.drawable.terminal, "Terminal", isWide, each, showsLabels) { session.showTerminal(true) }
     Action(R.drawable.more, "More", isWide, each, showsLabels, onMore)
@@ -278,6 +281,7 @@ private fun Keys(modifier: Modifier, content: @Composable RowScope.() -> Unit) =
 @Composable
 private fun Shortcuts(session: Session) {
     for (shortcut in Shortcut.entries) Key(shortcut.label, shortcut.spoken, isBroad = true) { session.run(shortcut) }
+    Key("write", "Write a longer text", session.writing.isOpen, isBroad = true) { session.writing.isOpen = !session.writing.isOpen }
     Key("sound", "The Mac's sound", session.hasSound, isBroad = true, onClick = session::toggleSound)
     // From here, only the Mac's password gets back in.
     var isAsking by remember { mutableStateOf(false) }

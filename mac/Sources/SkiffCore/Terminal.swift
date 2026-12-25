@@ -52,6 +52,7 @@ final class Terminal {
       resizeNow(cols, rows)
       around(false)
       if !recent.isEmpty { send(recent) }
+      if watcher.marksPaste { send(Data("\u{1b}[?2004h".utf8)) } // the program may have said so before the oldest output that is left
       around(true)
       (self.send, missed) = (send, nil)
       state.needsUser = false
@@ -96,6 +97,11 @@ final class Terminal {
         }
       }
     }
+  }
+
+  /// Whether what was written so far reached a shell that still runs.
+  func confirm(_ then: @escaping (Bool) -> Void) {
+    writing.async { [self] in then(queue.sync { master >= 0 && !isClosed }) }
   }
 
   private func resizeNow(_ cols: Int, _ rows: Int) {

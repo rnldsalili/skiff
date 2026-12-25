@@ -121,6 +121,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       if !CGPreflightScreenCaptureAccess() { note("To see your Mac’s screen, allow Skiff on it under System Settings > Privacy & Security > Screen & System Audio Recording.") }
     } else { choose(nil) }
     say(Message(t: "alerts", s: alerts.key, on: alerts.reaches(controller.id)))
+    say(Message(t: "can", m: ["typed"]))
     terminals.listen { [weak self] in self?.say(Message(t: "terminals", d: $0)) }
     onConnected()
   }
@@ -197,6 +198,9 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       guard isOpen else { return line.leave() }
       if !line.open(m.n, cols: cells(m.w, 80), rows: cells(m.h, 24), isNamed: isNamed, request: m.c) { note("You have \(Terminals.most) terminals open. Close one first.") }
     case "type": if let number = m.n { line.type(in: number) }
+    case "typed":
+      let answer = { [weak self] in _ = self?.say(Message(t: "typed", c: m.c, on: $0)) }
+      if let number = m.n { line.confirm(number, answer) } else { answer(true) }
     case "close": if let number = m.n { terminals.close(number) }
     case "resize": line.resize(cols: cells(m.w, 80), rows: cells(m.h, 24))
     case "display": DispatchQueue.main.async { [weak self] in self?.choose(m.n) }

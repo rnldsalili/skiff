@@ -623,6 +623,39 @@ final class CoreTests: XCTestCase {
     }
   }
 
+  func testAMessageIsConfirmedOnlyForTheTerminalItWentTo() {
+    several { terminals, viewer, line, list in
+      func arrived(_ number: Int) -> Bool {
+        let done = expectation(description: "answer")
+        var answer = false
+        line.confirm(number) { answer = $0; done.fulfill() }
+        wait(for: [done], timeout: 10)
+        return answer
+      }
+      XCTAssertFalse(arrived(1))
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))
+      line.write(Data("printf 'a\\033[?1;2004hb'; exec sleep 60\n".utf8))
+      wait("it runs") { viewer.sees("\u{1b}[?1;2004hb") }
+      XCTAssertTrue(arrived(1))
+      XCTAssertFalse(arrived(2))
+      XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))
+      XCTAssertFalse(arrived(1), "it is no longer the one that is shown")
+      XCTAssertTrue(line.open(1, cols: 80, rows: 24, isNamed: true))
+      wait("the mark for pasted text comes again after the old output") { viewer.lock.withLock { viewer.isLive && viewer.text.hasSuffix("\u{1b}[?2004h") } }
+      terminals.close(1)
+      wait("it is closed") { list().map(\.n) == [2] }
+      XCTAssertFalse(arrived(1))
+    }
+  }
+
+  func testWatcherKnowsWhenPastedTextIsMarked() {
+    let watcher = Watcher(queue: .main)
+    for (text, expected) in [("\u{1b}[?2004h", true), ("\u{1b}[?25l\u{1b}[31m", true), ("\u{1b}[?1;20", true), ("04l", false), ("\u{1b}[2004h", false), ("\u{1b}[?12004h", false), ("\u{1b}[?2004;1h", true), ("\u{1b}c", false)] {
+      watcher.read(Data(text.utf8))
+      XCTAssertEqual(watcher.marksPaste, expected, text.debugDescription)
+    }
+  }
+
   func testClosingATerminalEndsWhatRunsInIt() {
     several { terminals, viewer, line, list in
       XCTAssertTrue(line.open(0, cols: 80, rows: 24, isNamed: true))

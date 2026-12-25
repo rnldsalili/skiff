@@ -113,6 +113,12 @@ final class TerminalLine {
   func type(in number: Int) { lock.withLock { if shown?.number == number { isHeld = false } } }
 
   func write(_ data: Data) { lock.withLock { isHeld ? nil : shown?.terminal }?.write(data) }
+  /// Whether what was typed so far went to that terminal.
+  func confirm(_ number: Int, _ then: @escaping (Bool) -> Void) {
+    guard let terminal = lock.withLock({ !isHeld && shown?.number == number ? shown?.terminal : nil }) else { return then(false) }
+    terminal.confirm(then)
+  }
+
   func resize(cols: Int, rows: Int) { lock.withLock { shown?.terminal }?.resize(cols: cols, rows: rows) }
   func leave() { lock.withLock { _ = turn(to: nil) } }
 
