@@ -11,7 +11,7 @@ final class Terminal {
   private let writing = DispatchQueue(label: "app.skiff.typing") // a shell that waits for us to read takes no input, so this must not hold up reading
   private var master: Int32 = -1, shell: pid_t = 0, reader: DispatchSourceRead?, isClosed = false
   private static let launching = NSLock() // or a shell started at the same moment would inherit this one's terminal and keep it open
-  private var recent = Data()
+  private var recent = Data(), isAnswering = false
   private var send: ((Data) -> Void)?
   private var missed: (alert: Alert, at: Date)?
   private(set) lazy var watcher = Watcher(queue: queue)
@@ -23,7 +23,12 @@ final class Terminal {
 
   init(in path: String? = nil) {
     if let path { state.path = path }
-    watcher.answer = { [weak self] in self?.write($0) }
+    // Any output can ask, and answers that nobody reads would pile up.
+    watcher.answer = { [weak self] in
+      guard let self, !isAnswering else { return }
+      isAnswering = true
+      write($0) { [weak self] in self?.queue.async { [weak self] in self?.isAnswering = false } }
+    }
     watcher.onAlert = { [weak self] alert in
       guard let self else { return }
       if send == nil { tell(alert) } else { missed = (alert, Date()) }
@@ -77,8 +82,9 @@ final class Terminal {
 
   func resize(cols: Int, rows: Int) { queue.async { self.resizeNow(cols, rows) } }
 
-  func write(_ data: Data) {
+  func write(_ data: Data, then: @escaping () -> Void = {}) {
     writing.async { [self] in
+      defer { then() }
       let shell = queue.sync { fcntl(master, F_DUPFD_CLOEXEC, 0) } // ours, so it can't close and turn into another file while we write
       guard shell >= 0 else { return }
       defer { close(shell) }

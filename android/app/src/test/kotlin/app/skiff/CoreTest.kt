@@ -295,6 +295,13 @@ class CoreTest {
         assertNull("none left", neighbor(1, listOf(one), emptyList()))
     }
 
+    @Test fun onlyAClosedTerminalIsReplacedByAnother() {
+        assertTrue(isAnother(2, 1))
+        assertFalse(isAnother(2, 2))
+        assertFalse("a new one", isAnother(0, 3))
+        assertFalse("the last one", isAnother(null, 3))
+    }
+
     @Test fun terminalKeys() {
         assertArrayEquals(byteArrayOf(3), Typing.terminalBytes("c", listOf("ctrl")))
         assertArrayEquals("\u001b[A".toByteArray(), Typing.terminalBytes("up", emptyList()))

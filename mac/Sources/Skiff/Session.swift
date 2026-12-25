@@ -19,6 +19,9 @@ import WebKit
   let screen: RemoteScreen
   @ObservationIgnored private var page: TerminalPage?
   @ObservationIgnored private var knowsShells = false
+  @ObservationIgnored private var request = 0
+  @ObservationIgnored private var asked: Int?
+  @ObservationIgnored private var isHeld = false
   @ObservationIgnored private let link: MacLink
   @ObservationIgnored private var player: SoundPlayer?
 
@@ -39,10 +42,7 @@ import WebKit
     link.onFrame = { [weak self] in self?.screen.show($0, tag: $1) }
     link.onTerminal = { [weak self] in self?.terminal.put($0) }
     link.onTerminals = { [weak self] in self?.list($0) }
-    link.onTerminalShown = { [weak self] id, isLive in
-      if !isLive { self?.shell = id }
-      self?.terminal.tell(isLive ? "live()" : "replay()")
-    }
+    link.onTerminalShown = { [weak self] in self?.shown($0, isLive: $1, answers: $2) }
     link.onClipboard = { [weak self] text, isSecret in
       Clipboard.put(text, isSecret: isSecret)
       self?.note = "Copied from \(mac.name). Paste it here with ⌘V."
@@ -53,7 +53,9 @@ import WebKit
 
   var terminal: TerminalPage {
     if let page { return page }
-    let new = TerminalPage(link: link) { [weak self] in self?.attachTerminal() }
+    let new = TerminalPage(link: link) { [weak self] in self?.attachTerminal() } onTyped: { [weak self] text, request in
+      if let self, request == self.request, !isHeld { link.write(Data(text.utf8)) }
+    }
     page = new
     return new
   }
@@ -70,18 +72,40 @@ import WebKit
     guard inTerminal else { return }
     if isFirst { attachTerminal() }
     else if !before.isEmpty, now.isEmpty { inTerminal = false }
-    else if let index = before.firstIndex(where: { $0.id == shell }), !now.contains(where: { $0.id == shell }) { show(now[min(index, now.count - 1)].id) }
+    else if let index = before.firstIndex(where: { $0.id == shell }), !now.contains(where: { $0.id == shell }) {
+      shell = now[min(index, now.count - 1)].id
+      attachTerminal()
+      isHeld = true
+    }
   }
 
   func show(_ shell: Int) { self.shell = shell; attachTerminal() }
   func openShell() { attachTerminal(0) }
   func end(_ shell: Int) { link.endTerminal(shell) }
 
+  /// What the user types when a terminal ends by itself was meant for that one, so for a second it goes nowhere.
+  private func shown(_ id: Int, isLive: Bool, answers: Int?) {
+    guard answers == request else { return }
+    guard isLive else {
+      shell = id
+      if let asked, asked != 0, asked != id { isHeld = true; note = "That terminal is closed. This is another one." }
+      return terminal.tell("replay()")
+    }
+    terminal.tell("live()")
+    guard isHeld else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+      guard let self, answers == request else { return }
+      link.type(in: id)
+      isHeld = false
+    }
+  }
+
   private func attachTerminal(_ wanted: Int? = nil) {
     guard inTerminal, status == .connected, let size = terminal.size else { return }
-    terminal.tell(knowsShells ? "leave()" : "clear()") // the Mac replays the recent output
+    (request, asked, isHeld) = (request + 1, wanted ?? shell, false)
+    terminal.tell("\(knowsShells ? "leave" : "clear")(\(request))") // the Mac replays the recent output
     terminal.tell("term.focus()")
-    link.openTerminal(wanted ?? shell, cols: size.cols, rows: size.rows)
+    link.openTerminal(asked, cols: size.cols, rows: size.rows, request: request)
   }
 
   /// A new player each time, because the other Mac's packet counter starts over.
@@ -121,10 +145,10 @@ import WebKit
 @MainActor final class TerminalPage: NSObject, WKScriptMessageHandler {
   let view: WKWebView
   private(set) var size: (cols: Int, rows: Int)?
-  private let link: MacLink, onReady: () -> Void
+  private let link: MacLink, onReady: () -> Void, onTyped: (_ text: String, _ request: Int) -> Void
 
-  init(link: MacLink, onReady: @escaping () -> Void) {
-    (self.link, self.onReady) = (link, onReady)
+  init(link: MacLink, onReady: @escaping () -> Void, onTyped: @escaping (_ text: String, _ request: Int) -> Void) {
+    (self.link, self.onReady, self.onTyped) = (link, onReady, onTyped)
     let config = WKWebViewConfiguration()
     let bridge = """
       const post = (kind) => (...values) => webkit.messageHandlers.skiff.postMessage({ kind, values });
@@ -149,7 +173,7 @@ import WebKit
 
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
     guard let body = message.body as? [String: Any], let values = body["values"] as? [Any] else { return }
-    if body["kind"] as? String == "write", let text = values.first as? String { return link.write(Data(text.utf8)) }
+    if body["kind"] as? String == "write", let text = values.first as? String, let request = values.last as? Int { return onTyped(text, request) }
     guard let cols = values.first as? Int, let rows = values.last as? Int else { return }
     let isFirst = size == nil
     size = (cols, rows)

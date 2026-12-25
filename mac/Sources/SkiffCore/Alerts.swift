@@ -16,7 +16,7 @@ final class Alerts {
   private struct Book: Codable { var key = P256.Signing.PrivateKey().rawRepresentation, phones: [String: Phone] = [:] }
 
   private let file: URL
-  private var book: Book
+  private var book: Book, newest: [Int: Int] = [:]
 
   init(folder: URL) {
     file = folder.appending(path: "alerts.json")
@@ -42,7 +42,13 @@ final class Alerts {
 
   func send(_ alert: Alert, from mac: String, terminal: Int) {
     guard let text = try? JSONEncoder().encode(["title": alert.title, "text": alert.text, "mac": mac, "terminal": String(terminal)]) else { return }
-    for (id, phone) in book.phones { Task { @MainActor in if await !deliver(text, topic: topic(terminal), to: phone), book.phones[id] == phone { set(nil, for: id) } } }
+    let number = newest[terminal, default: 0] + 1
+    newest[terminal] = number
+    for (id, phone) in book.phones {
+      Task { @MainActor in
+        if await !deliver(text, topic: topic(terminal), to: phone, while: { self.newest[terminal] == number }), book.phones[id] == phone { set(nil, for: id) }
+      }
+    }
   }
 
   /// A newer alert replaces one from the same terminal that is still on its way. The push service only sees that they belong together.
@@ -51,9 +57,10 @@ final class Alerts {
   }
 
   /// False if the phone can't be reached there any more.
-  private func deliver(_ text: Data, topic: String, to phone: Phone) async -> Bool {
+  private func deliver(_ text: Data, topic: String, to phone: Phone, while isNewest: @MainActor () -> Bool) async -> Bool {
     for wait in [0, 5, 60] {
       try? await Task.sleep(for: .seconds(wait))
+      guard await isNewest() else { return true }
       do {
         var request = URLRequest(url: URL(string: phone.url)!, timeoutInterval: 20)
         request.httpMethod = "POST"

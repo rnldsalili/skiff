@@ -6,10 +6,13 @@ final class Terminals {
 
   private let queue = DispatchQueue(label: "app.skiff.terminals")
   private var all: [(number: Int, terminal: Terminal, state: Terminal.State)] = []
-  private var next = 1, last = 0
+  private var next: Int, last = 0
   private var told: [Message.Shown]?, listener: (([Message.Shown]) -> Void)?
   /// With the terminal's number, and its folder if there are others. Called on a background queue, and only while nobody looks at that terminal.
   var onAlert: (_ alert: Alert, _ number: Int, _ folder: String?) -> Void = { _, _, _ in }
+
+  /// Skiff starts at another number each time, or an old alert would open a terminal that has nothing to do with it.
+  init(first: Int = 1) { next = first }
 
   /// `listener` hears about every change, on a background queue.
   func listen(_ listener: (([Message.Shown]) -> Void)?) {
@@ -25,7 +28,7 @@ final class Terminals {
       let usual = all.first { $0.number == last } ?? all.last
       guard let chosen = number == 0 ? add(in: usual?.state.path) : all.first(where: { $0.number == number }) ?? usual ?? add(in: nil) else { return nil }
       last = chosen.number
-      all.removeAll { $0.state.hasEnded && $0.number != last }
+      for old in all where old.state.hasEnded && old.number != last { remove(old.number) }
       tell()
       return (chosen.number, chosen.terminal)
     }
@@ -33,10 +36,15 @@ final class Terminals {
 
   func close(_ number: Int) {
     queue.async { [self] in
-      all.first { $0.number == number }?.terminal.end()
-      all.removeAll { $0.number == number }
+      remove(number)
       tell()
     }
+  }
+
+  /// It may have started a new shell since it said that the old one ended.
+  private func remove(_ number: Int) {
+    all.first { $0.number == number }?.terminal.end()
+    all.removeAll { $0.number == number }
   }
 
   private func add(in path: String?) -> (number: Int, terminal: Terminal, state: Terminal.State)? {
@@ -57,7 +65,7 @@ final class Terminals {
   private func changed(_ number: Int, _ state: Terminal.State) {
     guard let index = all.firstIndex(where: { $0.number == number }) else { return }
     all[index].state = state
-    if state.hasEnded, all.count > 1 { all.remove(at: index) }
+    if state.hasEnded, all.count > 1 { remove(number) }
     tell()
   }
 
@@ -73,45 +81,54 @@ final class Terminals {
 final class TerminalLine {
   private let terminals: Terminals, isFull: () -> Bool, send: (_ data: Data, _ isBinary: Bool) -> Void
   private let lock = NSLock()
-  private var turn = 0, terminal: Terminal?, isClosed = false // only with the lock
+  // Only with the lock:
+  private var turn = 0, shown: (number: Int, terminal: Terminal)?, isHeld = false, knowsNames = false, isClosed = false
 
   init(_ terminals: Terminals, isFull: @escaping () -> Bool, send: @escaping (_ data: Data, _ isBinary: Bool) -> Void) {
     (self.terminals, self.isFull, self.send) = (terminals, isFull, send)
   }
 
-  /// Devices that only know one terminal can't read the Mac's words here. False if there are too many terminals, and then the one from before is shown again.
-  func open(_ number: Int?, cols: Int, rows: Int, isNamed: Bool) -> Bool {
-    guard let (number, next) = terminals.show(number) else {
-      if number != nil { _ = open(nil, cols: cols, rows: rows, isNamed: isNamed) }
+  /// Devices that only know one terminal can't read the Mac's words here. The others get their `request` back, to tell an old answer from a new one.
+  /// False if there are too many terminals, and then the one from before is shown again.
+  func open(_ wanted: Int?, cols: Int, rows: Int, isNamed: Bool, request: Int? = nil) -> Bool {
+    if !isNamed, lock.withLock({ knowsNames }) { return true } // it came late, over another channel
+    guard let next = terminals.show(wanted) else {
+      if wanted != nil { _ = open(nil, cols: cols, rows: rows, isNamed: isNamed, request: request) }
       return false
     }
-    guard let mine = turn(to: next) else { return true }
-    next.attach(cols: cols, rows: rows) { [weak self] isLive in
-      guard isNamed, let words = try? JSONEncoder().encode(Message(t: "terminal", n: number, on: isLive)) else { return }
-      self?.put(words, isBinary: false, mine)
-    } send: { [weak self] in self?.put($0, isBinary: true, mine) }
+    lock.withLock {
+      guard !isClosed else { return }
+      if isNamed { knowsNames = true }
+      isHeld = wanted ?? 0 != 0 && wanted != next.number
+      let mine = turn(to: next)
+      next.terminal.attach(cols: cols, rows: rows) { [weak self] isLive in
+        guard isNamed, let words = try? JSONEncoder().encode(Message(t: "terminal", n: next.number, c: request, on: isLive)) else { return }
+        self?.put(words, isBinary: false, mine)
+      } send: { [weak self] in self?.put($0, isBinary: true, mine) }
+    }
     return true
   }
 
-  func write(_ data: Data) { lock.withLock { terminal }?.write(data) }
-  func resize(cols: Int, rows: Int) { lock.withLock { terminal }?.resize(cols: cols, rows: rows) }
-  func leave() { _ = turn(to: nil) }
+  /// If the terminal it asked for is gone, a device sees another one, but typing only reaches that one once the device has said its number.
+  func type(in number: Int) { lock.withLock { if shown?.number == number { isHeld = false } } }
+
+  func write(_ data: Data) { lock.withLock { isHeld ? nil : shown?.terminal }?.write(data) }
+  func resize(cols: Int, rows: Int) { lock.withLock { shown?.terminal }?.resize(cols: cols, rows: rows) }
+  func leave() { lock.withLock { _ = turn(to: nil) } }
 
   func close(heard: Date?) {
-    _ = turn(to: nil, heard: heard)
-    lock.withLock { isClosed = true }
+    lock.withLock {
+      _ = turn(to: nil, heard: heard)
+      isClosed = true
+    }
   }
 
   /// From here on the terminal shown before can't send any more, even if it is still waiting for room.
-  private func turn(to next: Terminal?, heard: Date? = nil) -> Int? {
-    let before: Terminal?, mine: Int
-    lock.lock()
-    if isClosed { lock.unlock(); return nil }
+  private func turn(to next: (number: Int, terminal: Terminal)?, heard: Date? = nil) -> Int {
     turn += 1
-    (before, terminal, mine) = (terminal, next, turn)
-    lock.unlock()
-    before?.detach(heard: heard)
-    return mine
+    shown?.terminal.detach(heard: heard)
+    shown = next
+    return turn
   }
 
   private func put(_ data: Data, isBinary: Bool, _ mine: Int) {

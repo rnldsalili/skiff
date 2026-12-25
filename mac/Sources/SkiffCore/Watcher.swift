@@ -7,7 +7,7 @@ final class Watcher {
   var patience = 10.0, pause = 1.0
   var onAlert: (Alert) -> Void = { _ in }
   var answer: (Data) -> Void = { _ in }
-  /// The shell's folder and what it runs, soon after each output.
+  /// The shell's folder and what it runs, soon after each output and once more when it has been quiet.
   var onLook: (_ path: String?, _ command: String?) -> Void = { _, _ in }
 
   private enum Place { case text, escape, report, ending }
@@ -15,10 +15,10 @@ final class Watcher {
 
   private let queue: DispatchQueue
   private var place = Place.text, report: [UInt8] = []
-  private var records: [String: String] = [:], waiting: (id: String, alert: Alert)?, lastAlert = Date.distantPast
+  private var records: [String: String] = [:], waiting: (id: String, alert: Alert, number: Int)?, waits = 0, lastAlert = Date.distantPast
   private var command: Command?
   private let exits = kqueue(), exitSource: DispatchSourceRead
-  private var shell: pid_t = 0, terminal: Int32 = -1, isLooking = false
+  private var shell: pid_t = 0, terminal: Int32 = -1, isLooking = false, hasNews = false, looks = 0
 
   init(queue: DispatchQueue) {
     self.queue = queue
@@ -110,20 +110,32 @@ final class Watcher {
 
   /// Waits a moment, because a program may go on by itself, and never sends more than one in ten seconds.
   private func raise(_ title: String, _ text: String, _ id: String) {
-    let alert = Alert(title: Self.shown(title, 100), text: Self.shown(text, 600)), isFirst = waiting == nil
-    waiting = (id, alert)
-    guard isFirst else { return }
-    queue.asyncAfter(deadline: .now() + max(pause, lastAlert.timeIntervalSinceNow + 10)) { [weak self] in
-      guard let self, let alert = waiting?.alert else { return }
-      (waiting, lastAlert) = (nil, Date())
-      onAlert(alert)
+    let alert = Alert(title: Self.shown(title, 100), text: Self.shown(text, 600))
+    if let waiting { return self.waiting = (id, alert, waiting.number) }
+    waits += 1
+    waiting = (id, alert, waits)
+    queue.asyncAfter(deadline: .now() + max(pause, lastAlert.timeIntervalSinceNow + 10)) { [weak self, waits] in
+      guard let self, let waiting, waiting.number == waits else { return }
+      (self.waiting, lastAlert) = (nil, Date())
+      onAlert(waiting.alert)
     }
   }
 
   private func lookSoon() {
-    guard !isLooking else { return }
+    guard !isLooking else { return hasNews = true }
     isLooking = true
-    queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.isLooking = false; self?.look() }
+    queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+      guard let self else { return }
+      isLooking = false
+      look()
+      if hasNews { hasNews = false; lookSoon() } else { lookLater() }
+    }
+  }
+
+  /// A silent command may start well after the last output, because the shell runs its own hooks first.
+  private func lookLater() {
+    looks += 1
+    queue.asyncAfter(deadline: .now() + 2) { [weak self, looks] in if let self, looks == self.looks, !isLooking { look() } }
   }
 
   /// A shell hands the terminal to the command it runs and takes it back at the end.

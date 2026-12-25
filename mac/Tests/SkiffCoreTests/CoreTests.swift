@@ -459,6 +459,20 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(alerts { $0.read(self.status("done", "1")); $0.read(self.status("error", "2")) }.map(\.text), ["2"], "the latest counts")
   }
 
+  func testAnAlertAlwaysWaitsAMoment() {
+    let queue = DispatchQueue(label: "test"), watcher = Watcher(queue: queue)
+    var all: [Alert] = []
+    watcher.pause = 0.5
+    watcher.onAlert = { all.append($0) }
+    queue.sync { watcher.read(status("blocked", "1")); watcher.read(status("working")) }
+    Thread.sleep(forTimeInterval: 0.3)
+    queue.sync { watcher.read(status("blocked", "2")) }
+    Thread.sleep(forTimeInterval: 0.4)
+    XCTAssertEqual(queue.sync { all }, [], "the first one's time is up, the second one's isn't")
+    Thread.sleep(forTimeInterval: 0.4)
+    XCTAssertEqual(queue.sync { all }.map(\.text), ["2"])
+  }
+
   func testAlertsFromOtherSequences() {
     XCTAssertEqual(alerts { $0.read(Data("\u{1b}]9;Turn complete\u{7}".utf8)) }.map(\.text), ["Turn complete"])
     XCTAssertEqual(alerts { $0.read(Data("\u{1b}]777;notify;Build;all; good\u{7}".utf8)) }.map(\.text), ["Build: all; good"])
@@ -502,6 +516,25 @@ final class CoreTests: XCTestCase {
     wait(for: [told], timeout: 10)
     terminal.write(Data("exit\n".utf8))
     return alert
+  }
+
+  func testASilentCommandIsNoticedWhenReturnComesLate() {
+    let terminal = Terminal(), ready = expectation(description: "ready"), told = expectation(description: "told")
+    ready.assertForOverFulfill = false
+    var output = Data(), alert: Alert?
+    (terminal.watcher.patience, terminal.watcher.pause) = (0.5, 0.1)
+    terminal.onAlert = { alert = $0; told.fulfill() }
+    terminal.attach(cols: 80, rows: 24) { output += $0; if String(decoding: output, as: UTF8.self).contains("go=42") { ready.fulfill() } }
+    terminal.write(Data("preexec() { /bin/sleep 0.1 }; echo go=$((6*7))\n".utf8))
+    wait(for: [ready], timeout: 10)
+    terminal.detach()
+    Thread.sleep(forTimeInterval: 2.5)
+    terminal.write(Data("sleep 3".utf8))
+    Thread.sleep(forTimeInterval: 0.28)
+    terminal.write(Data("\n".utf8))
+    wait(for: [told], timeout: 10)
+    XCTAssertEqual(alert?.title, "sleep finished")
+    terminal.write(Data("exit\n".utf8))
   }
 
   func testLongCommandsSayHowTheyEnded() { XCTAssertEqual(alert(after: "sleep 1"), Alert(title: "sleep finished", text: "After 1 second")) }
@@ -559,6 +592,13 @@ final class CoreTests: XCTestCase {
       wait("a shell that ended is gone") { list().map(\.n) == [2] }
       XCTAssertTrue(line.open(1, cols: 80, rows: 24, isNamed: true))
       wait("so another one takes its place") { viewer.lock.withLock { viewer.number } == 2 }
+      line.write(Data("echo stray-$((6*7))\n".utf8))
+      line.type(in: 1)
+      line.write(Data("echo stray-$((6*7))\n".utf8))
+      line.type(in: 2)
+      line.write(Data("echo meant-$((6*7))\n".utf8))
+      wait("which the device has to know before it types there") { viewer.sees("meant-42") }
+      XCTAssertFalse(viewer.sees("stray"))
     }
   }
 

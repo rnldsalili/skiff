@@ -88,7 +88,7 @@ public final class SkiffHost {
   public var desk = Desk()
 
   private let fleet: Fleet
-  private let terminals = Terminals(), alerts: Alerts
+  private let terminals = Terminals(first: .random(in: 1...1_000_000) * 1000), alerts: Alerts
   private var session: Session?
   private var awake: Assertion?
   private var lockLater: DispatchWorkItem?

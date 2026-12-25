@@ -39,6 +39,11 @@ fun neighbor(shown: Int?, before: List<Shell>, now: List<Shell>): Shell? {
     return if (index < 0 || now.any { it.number == shown }) null else now.getOrNull(index) ?: now.lastOrNull()
 }
 
+/** Whether the Mac shows another terminal than the [asked] one, because that is gone. */
+fun isAnother(asked: Int?, shown: Int) = asked != null && asked != NEW && asked != shown
+
+private const val NEW = 0 // asks for a new terminal
+
 data class Transfer(val name: String, val number: Int, val count: Int, val percent: Int)
 
 enum class Shortcut(val label: String, val spoken: String) {
@@ -79,6 +84,9 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     var shells by mutableStateOf(emptyList<Shell>()); private set
     var shell by mutableStateOf<Int?>(null); private set
     private var knowsShells = false
+    private var asked: Int? = null
+    @Volatile private var request = 0
+    @Volatile private var isHeld = false
     var hasPicture by mutableStateOf(false); private set
     var displays by mutableStateOf(emptyList<Display>()); private set
     var display by mutableStateOf(0L); private set
@@ -158,10 +166,23 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     override fun onTerminal(bytes: ByteArray) = terminal.evaluateJavascript("put('${Base64.encodeToString(bytes, Base64.NO_WRAP)}')", null)
 
     override fun onTerminalShown(message: JSONObject) {
+        if (message.optInt("c") != request) return
+        val number = message.optInt("n")
         val isLive = message.optBoolean("on")
-        if (!isLive) { shell = message.optInt("n"); watch() }
         terminal.evaluateJavascript(if (isLive) "live()" else "replay()", null)
+        if (isLive) return letTypeSoon(number)
+        shell = number
+        watch()
+        if (isAnother(asked, number)) { isHeld = true; note = "That terminal is closed. This is another one." }
     }
+
+    /** What the user types when a terminal ends by itself was meant for that one, so for a second it goes nowhere. */
+    private fun letTypeSoon(number: Int) {
+        val mine = request
+        if (isHeld) main.postDelayed({ if (mine == request) { toTerminal("type") { put("n", number) }; isHeld = false } }, 1000)
+    }
+
+    private fun type(bytes: ByteArray) { if (!isHeld) link.send("terminal", bytes) }
 
     private fun list(now: List<Shell>) {
         val isFirst = !knowsShells
@@ -173,7 +194,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
             !inTerminal -> {}
             isFirst -> attachTerminal()
             isLastClosed -> showTerminal(false)
-            neighbor != null -> attachTerminal(neighbor.number)
+            neighbor != null -> { attachTerminal(neighbor.number); isHeld = true }
         }
     }
 
@@ -190,13 +211,13 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     private fun text(text: String) {
         if (!fitsMessage(text)) { note = TOO_LONG; return }
         if (modifiers.isNotEmpty() && text.length == 1) return key(text, emptyList())
-        if (inTerminal) link.send("terminal", text.replace("\n", "\r").toByteArray()) else control("text") { put("s", text) }
+        if (inTerminal) type(text.replace("\n", "\r").toByteArray()) else control("text") { put("s", text) }
     }
 
     fun key(name: String, held: List<String> = emptyList()) {
         val all = (modifiers + held).distinct()
         modifiers = emptyList()
-        if (inTerminal) link.send("terminal", Typing.terminalBytes(name, all)) else control("key") { put("s", name).put("m", JSONArray(all)) }
+        if (inTerminal) type(Typing.terminalBytes(name, all)) else control("key") { put("s", name).put("m", JSONArray(all)) }
     }
 
     fun run(shortcut: Shortcut) = shortcut.messages().forEach { link.send("control", it) }
@@ -344,8 +365,11 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
 
     private fun attachTerminal(number: Int? = shell) {
         val (cols, rows) = terminalSize ?: return
-        terminal.evaluateJavascript(if (knowsShells) "leave()" else "clear()", null) // the Mac replays the recent output
-        toTerminal("terminal") { put("on", true).putOpt("n", number).put("w", cols).put("h", rows) }
+        request++
+        asked = number
+        isHeld = false
+        terminal.evaluateJavascript("${if (knowsShells) "leave" else "clear"}($request)", null) // the Mac replays the recent output
+        toTerminal("terminal") { put("on", true).putOpt("n", number).put("c", request).put("w", cols).put("h", rows) }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -358,7 +382,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         addJavascriptInterface(
             object {
                 @JavascriptInterface fun ready(cols: Int, rows: Int) { post { terminalSize = cols to rows; if (inTerminal) attachTerminal() } }
-                @JavascriptInterface fun write(text: String) { link.send("terminal", text.toByteArray()) }
+                @JavascriptInterface fun write(text: String, request: Int) { if (request == this@Session.request) type(text.toByteArray()) }
                 @JavascriptInterface fun resize(cols: Int, rows: Int) {
                     post { if (terminalSize != null) { terminalSize = cols to rows; toTerminal("resize") { put("w", cols).put("h", rows) } } }
                 }
@@ -369,7 +393,6 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     }
 
     private companion object {
-        const val NEW = 0
         const val TOO_LONG = "The text you copied is too long to send. Copy a shorter part."
         const val LIMITED = "These two networks don't let your devices connect directly, and today's time for going around that is used up. Put both on the same Wi-Fi, or try again tomorrow."
     }

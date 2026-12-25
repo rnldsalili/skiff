@@ -195,7 +195,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       let isOpen = m.on == true
       feed.setPaused(isOpen)
       guard isOpen else { return line.leave() }
-      if !line.open(m.n, cols: cells(m.w, 80), rows: cells(m.h, 24), isNamed: isNamed) { note("You have \(Terminals.most) terminals open. Close one first.") }
+      if !line.open(m.n, cols: cells(m.w, 80), rows: cells(m.h, 24), isNamed: isNamed, request: m.c) { note("You have \(Terminals.most) terminals open. Close one first.") }
+    case "type": if let number = m.n { line.type(in: number) }
     case "close": if let number = m.n { terminals.close(number) }
     case "resize": line.resize(cols: cells(m.w, 80), rows: cells(m.h, 24))
     case "display": DispatchQueue.main.async { [weak self] in self?.choose(m.n) }

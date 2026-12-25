@@ -21,8 +21,8 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public var onClipboard: (_ text: String, _ isSecret: Bool) -> Void = { _, _ in }
   public var onTerminal: (Data) -> Void = { _ in }
   public var onTerminals: ([Shell]) -> Void = { _ in }
-  /// Which terminal the following output belongs to, before and after its old output.
-  public var onTerminalShown: (_ id: Int, _ isLive: Bool) -> Void = { _, _ in }
+  /// Which terminal the following output belongs to, before and after its old output, and which request this answers.
+  public var onTerminalShown: (_ id: Int, _ isLive: Bool, _ request: Int?) -> Void = { _, _, _ in }
   /// False if the other Mac's Skiff is too old for several.
   public private(set) var knowsTerminals = false
   /// Called on a background thread.
@@ -103,7 +103,9 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
   public func look(at view: Viewport) { send(Message(t: "view", n: view.id, x: view.x, y: view.y, w: view.w, h: view.h, pw: view.pw, ph: view.ph)) }
   public func fitWindow(aspect: Double) { send(Message(t: "fit", w: aspect)) }
   /// 0 opens another one, and nil the one used last.
-  public func openTerminal(_ id: Int? = nil, cols: Int, rows: Int) { toTerminal(Message(t: "terminal", n: id, w: Double(cols), h: Double(rows), on: true)) }
+  public func openTerminal(_ id: Int? = nil, cols: Int, rows: Int, request: Int? = nil) { toTerminal(Message(t: "terminal", n: id, w: Double(cols), h: Double(rows), c: request, on: true)) }
+  /// Needed when the Mac shows another terminal than the one asked for. Until then it drops what is typed.
+  public func type(in id: Int) { toTerminal(Message(t: "type", n: id)) }
   public func leaveTerminal() { toTerminal(Message(t: "terminal", on: false)) }
   public func resizeTerminal(cols: Int, rows: Int) { toTerminal(Message(t: "resize", w: Double(cols), h: Double(rows))) }
   public func endTerminal(_ id: Int) { toTerminal(Message(t: "close", n: id)) }
@@ -296,7 +298,7 @@ public final class MacLink: NSObject, RTCPeerConnectionDelegate, RTCDataChannelD
       if channel.label == "terminal", buffer.isBinary { onTerminal(buffer.data) }
       else if channel.label == "files" { sender?.received(buffer.data) }
       else if let message = try? JSONDecoder().decode(Message.self, from: buffer.data) {
-        if channel.label != "terminal" { handle(message) } else if let id = message.n { onTerminalShown(id, message.on == true) }
+        if channel.label != "terminal" { handle(message) } else if let id = message.n { onTerminalShown(id, message.on == true, message.c) }
       }
     }
   }

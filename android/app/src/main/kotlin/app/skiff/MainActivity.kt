@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private var approved by mutableStateOf<String?>(null)
     private var resume: String? = null
     private var paired: String? = null
+    private var isUnlocking = false
     private var alerted: AlertPlace? = null // where the tapped alert came from
     private val isPublished = BuildConfig.SERVER.isNotEmpty()
     private val files = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { if (it.isNotEmpty()) deliver(Shared(it, null, isAgreed = true)) }
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     private fun openTerminal(place: AlertPlace) {
         if (session?.mac?.id == place.mac) { session?.showTerminal(true, place.terminal); return }
         if (session != null) end()
+        resume = null
         alerted = place
         if (fleet?.isOnline == true) onList()
     }
@@ -149,16 +151,20 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         resume = open
         fleet?.close()
         main.removeCallbacksAndMessages(null)
+        isUnlocking = false
     }
 
-    private fun connect(mac: String, take: Boolean, key: PrivateKey? = null, terminal: AlertPlace? = null) {
+    /** An alert that the user taps while Skiff asks who they are decides where this goes. */
+    private fun connect(mac: String, take: Boolean, key: PrivateKey? = null) {
         val fleet = fleet ?: return
         val device = fleet.find(mac)?.takeIf { it.id in fleet.trusted } ?: return
-        if (key == null) return withKey { connect(mac, take, it, terminal) }
+        if (alerted?.mac != mac) alerted = null
+        if (key == null) return withKey { val place = alerted; connect(place?.mac ?: mac, take && place == null, it) }
         end()
         immersive(true)
         session = Session(this, fleet, device, key, take, ::ended).also { it.note = note }
-        if (terminal != null) session?.showTerminal(true, terminal.terminal)
+        alerted?.let { session?.showTerminal(true, it.terminal) }
+        alerted = null
         if (take || shared?.isAgreed == true) sendShared()
     }
 
@@ -211,13 +217,11 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     override fun onList() {
         val fleet = fleet ?: return
         Alerts.keepOnly(this, fleet.trusted)
-        if (session != null) return
+        if (session != null || isUnlocking) return
         val ready = fleet.macs.filter { it.isReady && it.id in fleet.trusted }
-        val place = alerted
-        val new = place?.mac ?: paired ?: return
-        alerted = null
+        val new = alerted?.mac ?: paired ?: return
         paired = null
-        if (ready.any { it.id == new }) connect(new, take = false, terminal = place)
+        if (ready.any { it.id == new }) connect(new, take = false) else alerted = null
     }
 
     override fun onAdded(name: String) = Toast.makeText(this, "“$name” is now one of your devices.", Toast.LENGTH_LONG).show()
@@ -272,11 +276,14 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
             note = "This $here has no screen lock, so anyone holding it could control your Mac. Set one in Android's settings, then try again."
             return
         }
+        isUnlocking = true
         BiometricPrompt.Builder(this).setTitle("Unlock Skiff").setSubtitle("So that only you can control your Mac")
             .setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()
             .authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = then()
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { isUnlocking = false; then() }
                 override fun onAuthenticationError(code: Int, message: CharSequence) {
+                    isUnlocking = false
+                    alerted = null
                     Log.i("Skiff", "Not unlocked: $code $message")
                     note = if (code == BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT) "Too many tries. Wait a minute, then try again." else "Skiff has to check that it's you first. Try again."
                 }

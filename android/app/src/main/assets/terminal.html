@@ -21,13 +21,13 @@
   term.open(document.getElementById("screen"));
   term.textarea.readOnly = !skiff.hasKeyboard; // on Android typing arrives through the app, so the page must not open its own keyboard
   // Old output asks its questions again, and an answer to them would be typed into the shell that is shown now.
-  let isMuted = false, isTyped = false;
+  let isMuted = false, isTyped = false, request = 0;
   term._core.coreService.onUserInput(() => { isTyped = true; });
-  term.onData((text) => { if (isTyped || !isMuted) skiff.write(text); isTyped = false; });
-  function clear() { isMuted = false; term.reset(); }
-  function leave() { isMuted = true; }
+  term.onData((text) => { if (isTyped || !isMuted) skiff.write(text, request); isTyped = false; });
+  function clear(next) { request = next; isMuted = false; term.reset(); }
+  function leave(next) { request = next; isMuted = true; }
   function replay() { isMuted = true; term.write("\x1bc"); }
-  function live() { term.write("", () => { isMuted = false; }); }
+  function live() { const mine = request; term.write("", () => { if (mine === request) isMuted = false; }); }
   term.onResize(({ cols, rows }) => skiff.resize(cols, rows));
   addEventListener("resize", () => fit.fit());
   // base64, because raw bytes may split a character in two
