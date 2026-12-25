@@ -27,7 +27,7 @@ import androidx.core.net.toUri
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.net.InetSocketAddress
+import java.net.SocketAddress
 
 /** Websites that run on the Mac, shown here under their own address, "localhost". Main thread only. */
 class Web(private val context: Activity, private val mac: Device, private val link: () -> Link, private val say: (String) -> Unit) {
@@ -173,12 +173,11 @@ class Web(private val context: Activity, private val mac: Device, private val li
         const val CHANNEL = "web"
 
         /** Any app on this device can connect to the tunnel, but only this process, where web views do their networking, has the other end of its own connections. */
-        fun isOurs(client: Int, server: Int) = File("/proc/self/fd").list().orEmpty().any { number ->
+        fun isOurs(client: SocketAddress, server: SocketAddress) = File("/proc/self/fd").list().orEmpty().any { number ->
             runCatching {
                 Os.readlink("/proc/self/fd/$number").startsWith("socket:") && ParcelFileDescriptor.fromFd(number.toInt()).use {
-                    val here = Os.getsockname(it.fileDescriptor) as? InetSocketAddress
-                    val there = Os.getpeername(it.fileDescriptor) as? InetSocketAddress
-                    here?.port == client && there?.port == server && here.address.isLoopbackAddress && there.address.isLoopbackAddress
+                    // The port alone isn't enough: another app can have the same one on another of the many local addresses.
+                    Os.getsockname(it.fileDescriptor) == client && Os.getpeername(it.fileDescriptor) == server
                 }
             }.getOrDefault(false)
         }

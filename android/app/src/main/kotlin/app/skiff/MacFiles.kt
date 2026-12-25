@@ -10,11 +10,13 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -118,7 +120,14 @@ class MacFiles(private val context: Activity, private val mac: Device, private v
         transfer = Transfer(shownName(file.name), number, count, file.percent)
     }
 
-    override fun onArrived(file: Incoming, address: String) { if (file.isToOpen) context.runOnUiThread { open(address.toUri(), file.name) } }
+    override fun onArrived(file: Incoming, address: String) { if (file.isToOpen) context.runOnUiThread { late = address.toUri() to file.name; opened = true; openLate() } }
+
+    /** Android doesn't let an app that nobody sees open another one. */
+    fun openLate() {
+        val (address, name) = late?.takeIf { (context as ComponentActivity).lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) } ?: return
+        late = null
+        open(address, name)
+    }
 
     override fun onDone(arrived: Int, count: Int, last: String, problem: String?) = context.runOnUiThread {
         val wasToOpen = opened
@@ -133,9 +142,9 @@ class MacFiles(private val context: Activity, private val mac: Device, private v
     }
 
     private var opened = false
+    private var late: Pair<Uri, String>? = null
 
     private fun open(address: Uri, name: String) {
-        opened = true
         val look = Intent(Intent.ACTION_VIEW).setDataAndType(address, typeOf(name)).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { context.startActivity(look) }.onFailure { say("No app on this ${context.here} opens this kind of file. You can still save it.") }
     }
@@ -195,6 +204,7 @@ private class DownloadsPlace(private val context: Context, name: String, size: L
     override fun pause() { stream?.close(); stream = null }
 
     override fun finish(): String {
+        open() // or an empty file would never be there
         pause()
         if (context.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) == 0) throw IOException("It is gone")
         return uri.toString()

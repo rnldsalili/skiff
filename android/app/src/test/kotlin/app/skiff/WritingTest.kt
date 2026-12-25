@@ -192,4 +192,12 @@ class WritingTest {
         assertEquals(1, likelyAgent(shells.take(1), null))
         assertNull(likelyAgent(emptyList(), 1))
     }
+
+    @Test fun longTextIsSentInPiecesWithWholeEmoji() {
+        val text = "a" + "👋".repeat(10)
+        val all = pieces(text, 6)
+        assertEquals(text, all.joinToString(""))
+        assertTrue(all.all { it.length <= 6 && !it.last().isHighSurrogate() })
+        assertEquals(emptyList<String>(), pieces("", 6))
+    }
 }

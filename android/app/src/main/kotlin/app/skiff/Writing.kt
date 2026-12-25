@@ -56,6 +56,17 @@ const val SCREEN = -1
 /** Without what could end a paste early or press a key. */
 fun plain(text: String) = text.replace("\r\n", "\n").replace(Regex("[\r\u0085\u2028\u2029]"), "\n").filter { it == '\n' || it == '\t' || !it.isISOControl() }.trimEnd()
 
+/** Never cuts an emoji in two. */
+fun pieces(text: String, most: Int): List<String> = buildList {
+    var from = 0
+    while (from < text.length) {
+        val end = minOf(from + most, text.length)
+        val to = if (end < text.length && text[end - 1].isHighSurrogate()) end - 1 else end
+        add(text.substring(from, to))
+        from = to
+    }
+}
+
 /** Null if the program would take the first line break for Return and run half a message. Each piece is a paste of its own, because agents only recognize a picture's path when it is alone. */
 fun pasted(pieces: List<String>, marksPaste: Boolean): String? {
     val clean = pieces.map(::plain).filter(String::isNotEmpty)

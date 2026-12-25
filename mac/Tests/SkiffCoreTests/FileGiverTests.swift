@@ -11,8 +11,8 @@ private final class Taker {
   var isDeaf = false
   var onPiece: (Int) -> Void = { _ in }
 
-  init(home: URL, terminal: String? = nil) {
-    giver = FileGiver(home: home, terminal: { terminal }, flow: flow) { [weak self] data, isBinary in
+  init(home: URL, terminal: @escaping @autoclosure () -> String? = nil) {
+    giver = FileGiver(home: home, terminal: terminal, flow: flow) { [weak self] data, isBinary in
       guard let self else { return false }
       XCTAssertLessThan(data.count, 262_144)
       if !isBinary { lock.withLock { self.answers.append(try! JSONDecoder().decode(FileGiver.Answer.self, from: data)) }; return true }
@@ -68,6 +68,18 @@ final class FileGiverTests: XCTestCase {
   private func list(_ path: String, _ id: Int, all: Bool? = nil, from: Int64? = nil) -> FileGiver.Answer {
     taker.ask(.init(k: "list", id: id, path: path, from: from, all: all))
     return taker.answer(id, ["list", "failed"])!
+  }
+
+  func testRefusedFoldersDontUseUpThePlaces() {
+    let answer = DispatchSemaphore(value: 0)
+    taker = Taker(home: folder, terminal: { answer.wait(); return nil }())
+    for round in 0..<2 {
+      let ids = (1...10).map { round * 10 + $0 }
+      ids.forEach { taker.ask(.init(k: "list", id: $0)) }
+      XCTAssertEqual(taker.answer(ids[9], ["list", "failed"])?.k, "failed")
+      ids.prefix(8).forEach { _ in answer.signal() }
+      XCTAssertEqual(ids.map { taker.answer($0, ["list", "failed"])?.k }, Array(repeating: "list", count: 8) + ["failed", "failed"])
+    }
   }
 
   func testStartsWithTheUsualPlacesAndTheTerminalsFolder() {

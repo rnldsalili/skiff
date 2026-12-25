@@ -13,6 +13,8 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
   /// The other device only wants something done for another Mac, so nothing here is shown or controlled.
   private(set) var isErrand = false
   var onConnected: () -> Void = {}
+  var onAway: (Bool) -> Void = { _ in }
+  private(set) var isAway = false
   var onEnd: (End, _ wasConnected: Bool) -> Void = { _, _ in }
 
   private let signal: (Signal) -> Void
@@ -158,7 +160,10 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
 
   /// The other device ends this itself after `seconds`, unless it is asleep or its clock stood still. Nil when it is back.
   private func leaveAlone(for seconds: Int?) {
-    guard !isClosed else { return }
+    guard !isClosed, isConnected, !isErrand else { return }
+    isAway = seconds != nil
+    MainActor.assumeIsolated { phoneDisplay?.isWatched = !isAway }
+    onAway(isAway)
     awayLimit?.cancel()
     guard let seconds else { return keepDisplayAwake() }
     displayAwake = Assertion(kIOPMAssertionTypePreventUserIdleSystemSleep)

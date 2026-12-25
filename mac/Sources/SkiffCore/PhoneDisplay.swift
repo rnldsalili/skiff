@@ -23,6 +23,12 @@ import VirtualDisplay
   private var observer: NSObjectProtocol?
   /// Windows only follow the user while the user can see where they go.
   var isInSight = false
+  var isWatched = true {
+    didSet {
+      guard isWatched != oldValue else { return }
+      if !isWatched { Task { await windows.putBack() } } else if let area { bringWindow(to: area) }
+    }
+  }
 
   init(frontApp: @escaping () -> pid_t?, onChange: @escaping (_ isOn: Bool, _ hasFailed: Bool) -> Void, onShow: @escaping (_ id: Int?) -> Void) {
     (self.frontApp, self.onChange, self.onShow) = (frontApp, onChange, onShow)
@@ -128,7 +134,7 @@ import VirtualDisplay
     return CGRect(x: free.minX, y: main.frame.maxY - free.maxY, width: free.width, height: free.height)
   }
 
-  private func bringWindow(to area: CGRect) { if isInSight, let app = frontApp(), app != getpid() { windows.bring(from: app, to: area) } }
+  private func bringWindow(to area: CGRect) { if isInSight, isWatched, let app = frontApp(), app != getpid() { windows.bring(from: app, to: area) } }
 
   private func watchApps() {
     observer = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in

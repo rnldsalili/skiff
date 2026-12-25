@@ -61,7 +61,7 @@ final class FileGiver {
   // MARK: Folders
 
   private func look(_ ask: Ask, _ id: Int) {
-    guard lock.withLock({ looks += looks < 8 ? 1 : 0; return looks < 8 }) else {
+    guard lock.withLock({ looks < 8 ? { looks += 1; return true }() : false }) else {
       return say(Answer(k: "failed", id: id, why: "Your Mac is still busy with other folders. Look at its screen: it may be asking you something."))
     }
     let done = DispatchSemaphore(value: 0)

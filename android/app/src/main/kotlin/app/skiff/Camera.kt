@@ -112,8 +112,8 @@ class Camera {
         x = bring(x, area.x, area.w, width / scale)
         y = bring(y, area.y, area.h, free / scale)
         settle()
-        pointerX = pointerX.coerceIn(max(x, 0f), min(x + width / scale, macW) - 1)
-        pointerY = pointerY.coerceIn(max(y, 0f), min(y + free / scale, macH) - 1)
+        pointerX = pointerX.coerceIn(max(x, 0f), max(max(x, 0f), min(x + width / scale, macW) - 1))
+        pointerY = pointerY.coerceIn(max(y, 0f), max(max(y, 0f), min(y + free / scale, macH) - 1))
     }
 
     private fun slide(now: Float, from: Float, to: Float, room: Float, most: Float): Float {

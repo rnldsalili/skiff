@@ -7,6 +7,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -19,7 +20,7 @@ import kotlin.concurrent.thread
  * Listens on this device and carries what arrives there to the same port of the Mac. The messages are described in Tunnel.swift.
  * [isOurs] tells whether a connection comes from Skiff itself, because every other app can reach these ports too.
  */
-class Tunnel(private val send: (ByteArray) -> Boolean, private val waiting: () -> Long, private val isOurs: (client: Int, server: Int) -> Boolean) {
+class Tunnel(private val send: (ByteArray) -> Boolean, private val waiting: () -> Long, private val isOurs: (client: SocketAddress, server: SocketAddress) -> Boolean) {
     private val actor = Executors.newSingleThreadExecutor { Thread(it, "tunnel") }
     private val lines = ConcurrentHashMap<Int, Line>()
     private val numbers = AtomicInteger()
@@ -69,7 +70,7 @@ class Tunnel(private val send: (ByteArray) -> Boolean, private val waiting: () -
     }
 
     private fun accept(socket: Socket, port: Int) {
-        if (!isConnected || lines.size >= MOST || !isOurs(socket.port, socket.localPort)) { socket.close(); return }
+        if (!isConnected || lines.size >= MOST || !isOurs(socket.remoteSocketAddress, socket.localSocketAddress)) { socket.close(); return }
         socket.tcpNoDelay = true
         Line(numbers.incrementAndGet(), socket).start(port)
     }

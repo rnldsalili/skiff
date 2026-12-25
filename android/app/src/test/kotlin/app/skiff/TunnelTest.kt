@@ -9,8 +9,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -76,6 +78,24 @@ class TunnelTest {
         isOurs.set(false)
         Socket("127.0.0.1", port).use { assertEquals(-1, runCatching { it.getInputStream().read() }.getOrDefault(-1)) }
         assertTrue("the Mac hears nothing of it", ports.isEmpty())
+    }
+
+    @Test fun aConnectionIsKnownByItsWholeAddress() {
+        val seen = mutableListOf<Pair<SocketAddress, SocketAddress>>()
+        val tunnel = Tunnel(::mac, { 0 }) { client, server -> synchronized(seen) { seen += client to server }; false }
+        tunnel.connected()
+        val port = tunnel.open(5173)
+        Socket("127.0.0.1", port).use { one ->
+            runCatching { one.getInputStream().read() }
+            Socket().use { other ->
+                other.bind(InetSocketAddress("::1", one.localPort))
+                other.connect(InetSocketAddress("::1", port))
+                runCatching { other.getInputStream().read() }
+                assertEquals(listOf(one.localSocketAddress to one.remoteSocketAddress, other.localSocketAddress to other.remoteSocketAddress), synchronized(seen) { seen.toList() })
+            }
+        }
+        assertNotEquals("the same port, but another app", seen[0], seen[1])
+        tunnel.close()
     }
 
     @Test fun aTakenOrReservedPortGetsAnotherNumber() {

@@ -45,6 +45,7 @@ func loopback(ssh: (port: Int, key: String)?, wake: UInt16) -> Neighborhood {
     host.desk.lock = { DispatchQueue.main.async { locks += 1 } }
     host.desk.neighborhood = place
     host.locksAfterwards = true
+    host.patience = 3
     host.onConnected = { connections.append($0) }
     host.onState = { states[index] = $0 }
   }
@@ -90,14 +91,19 @@ func loopback(ssh: (port: Int, key: String)?, wake: UInt16) -> Neighborhood {
   let before = first.frames()
   try? await Task.sleep(for: .seconds(3))
   await check("gets no picture while it is away", within: 0) { first.frames() == before && first.status() == .connected && states[1] == .connected(viewer.name) }
+  await check("the Mac locks soon after it left") { locks == 1 }
   first.link.comeBack()
   first.link.openTerminal(shown, cols: 80, rows: 24)
   first.link.write(Data("echo $((6*7))x\n".utf8))
   await check("finds its terminal again") { terminal.contains("42x") }
   first.link.leaveTerminal()
   await check("and the picture") { first.frames() > before }
+  first.link.leaveAlone(for: 60)
+  first.link.comeBack()
+  try? await Task.sleep(for: .seconds(4))
+  await check("doesn’t lock if it is soon back", within: 0) { locks == 1 }
   first.link.leaveAlone(for: 0)
-  await check("the Mac ends it if it stays away too long, and locks", within: 25) { locks == 1 && states[1] != .connected(viewer.name) }
+  await check("the Mac ends it if it stays away too long, and locks once", within: 25) { locks == 2 && states[1] != .connected(viewer.name) }
   first.link.close()
 
   func errand(_ name: String, _ expected: String, _ ask: (MacLink) -> Void) async {
@@ -120,7 +126,7 @@ func loopback(ssh: (port: Int, key: String)?, wake: UInt16) -> Neighborhood {
     await errand("a wrong password", "refused") { $0.unlock(card.0, card.1, password: "wrong") }
     await errand("the right one", "unlocked") { $0.unlock(card.0, card.1, password: "open sesame") }
   } else { await errand("no SSH there", "absent") { $0.unlock(card.0, card.1, password: "x") } }
-  await check("the helper shows each visit, but doesn’t lock", within: 0) { locks == 1 && connections.count >= 4 }
+  await check("the helper shows each visit, but doesn’t lock", within: 0) { locks == 2 && connections.count >= 4 }
 
   _ = try? await helper.deleteAccount()
   print(failures == 0 ? "all passed" : "\(failures) failed")

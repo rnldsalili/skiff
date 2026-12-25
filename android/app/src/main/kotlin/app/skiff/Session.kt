@@ -261,7 +261,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
 
     /** Return with Shift starts a new line where Return alone would send. */
     private fun typeOnScreen(lines: List<String>, andReturn: Boolean) = lines.withIndex().all { (index, line) ->
-        (index == 0 || control("key") { put("s", "return").put("m", JSONArray(listOf("shift"))) }) && line.chunked(5000).all { part -> control("text") { put("s", part) } }
+        (index == 0 || control("key") { put("s", "return").put("m", JSONArray(listOf("shift"))) }) && pieces(line, 5000).all { part -> control("text") { put("s", part) } }
     } && (!andReturn || control("key") { put("s", "return").put("m", JSONArray()) })
 
     fun startShowing() {
@@ -518,6 +518,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         isAway = false
         link.isAway = false
         watch()
+        macFiles.openLate()
         if (inTerminal) attachTerminal() else toTerminal("terminal") { put("on", false) } // the last one may have been closed meanwhile
     }
 

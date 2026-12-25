@@ -24,6 +24,10 @@ class TouchTest {
         assertEquals("nor does a corner that can't get any closer", last, camera.seen)
     }
 
+    @Test fun hardlyAnyRoomDoesNotBreakIt() {
+        Camera().apply { setPhone(1080f, 2400f); setCovered(2400f); setMac(600f, 1110f, 300f, 1109.5f) }.reveal(Area(20f, 1080f, 1f, 16f))
+    }
+
     @Test fun theKeyboardDoesNotCoverTheText() {
         val camera = Camera().apply { setPhone(1080f, 2400f); setCovered(400f); setMac(600f, 1110f, 300f, 1000f) }
         camera.setCovered(1300f)

@@ -103,9 +103,9 @@ fun SessionScreen(session: Session, others: List<Device>, onSwitch: (Device) -> 
     val window = LocalWindowInfo.current.containerSize
     val density = LocalDensity.current.density
     val isTyping = WindowInsets.isImeVisible
-    // The keyboard comes and goes too often to follow it, and while the device turns, its sizes change several times.
-    LaunchedEffect(screenSize, dockHeight, isTyping, session.inTerminal, session.isShaped) {
-        if (session.isShaped != true || isTyping || session.inTerminal) return@LaunchedEffect
+    // The keyboard and the writing box come and go too often to follow them, and while the device turns, its sizes change several times.
+    LaunchedEffect(screenSize, dockHeight, isTyping, session.writing.isOpen, session.inTerminal, session.isShaped) {
+        if (session.isShaped != true || isTyping || session.writing.isOpen || session.inTerminal) return@LaunchedEffect
         delay(800)
         session.setRoom(Shape.of(screenSize.width, screenSize.height - dockHeight, minOf(window.width, window.height), density))
     }

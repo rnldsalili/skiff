@@ -182,20 +182,30 @@ public final class SkiffHost {
       onConnected(device.name)
       report()
     }
+    new.onAway = { [weak self, weak new] isAway in
+      guard let self, session === new else { return }
+      lockLater?.cancel()
+      if isAway { lockSoon() }
+    }
     new.onEnd = { [weak self, weak new] why, wasConnected in
       guard let self, session === new else { return }
       session = nil
       fleet.busy = ""
-      if wasConnected, new?.isErrand == false { lockIfWanted(after: why) }
+      if wasConnected, let new, !new.isErrand { lockIfWanted(after: why, wasAway: new.isAway) }
       report()
     }
     session = new
     new.offer()
   }
 
-  private func lockIfWanted(after why: Session.End) {
-    guard locksAfterwards, why == .closed || why == .lost else { return }
-    if why == .closed { return desk.lock() }
+  private func lockIfWanted(after why: Session.End, wasAway: Bool) {
+    guard why == .closed || why == .lost else { lockLater?.cancel(); return }
+    guard !wasAway else { return } // it is locked by now or soon will be, and someone may have unlocked it since
+    if why == .lost { lockSoon() } else if locksAfterwards { desk.lock() }
+  }
+
+  private func lockSoon() {
+    guard locksAfterwards else { return }
     let item = DispatchWorkItem { [weak self] in if self?.locksAfterwards == true { self?.desk.lock() } }
     lockLater = item
     DispatchQueue.main.asyncAfter(deadline: .now() + patience, execute: item)

@@ -192,7 +192,7 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
     /** Asks who this is if a new connection would ask too. */
     private fun comeBack() = withKey {
         if (!isStarted) return@withKey // the next start gets here again
-        if (!isAway) { resume?.let { mac -> connect(mac, take = false, it) }; return@withKey } // it ended while Skiff was asking
+        if (!isAway) { (alerted?.mac ?: resume)?.let { mac -> connect(mac, take = false, it) }; return@withKey } // it ended while Skiff was asking
         show()
         session?.comeBack()
         if (shared?.isAgreed == true) sendShared()
@@ -337,9 +337,9 @@ class MainActivity : ComponentActivity(), Fleet.Listener, Actions {
         then(key ?: return leave("Skiff no longer knows your other devices. Pair this $here again."))
     }
 
-    /** Leaving Skiff also cancels the question. The next start then asks again. */
+    /** Leaving Skiff also cancels the question, a moment before [onStop]. The next start then asks again. */
     private fun refuse(reason: String) {
-        if (!isAway) note = reason else if (isStarted) end(reason, isDone = false)
+        if (!isAway) note = reason else main.postDelayed({ if (isAway && isStarted) end(reason, isDone = false) }, 1000)
     }
 
     private fun unlock(then: () -> Unit) {
