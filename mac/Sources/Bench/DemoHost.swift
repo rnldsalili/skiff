@@ -99,6 +99,7 @@ func runDemoHost(url: String, setup: String, folder: URL, showsScreen: Bool) -> 
   host.desk.home = folder
   host.desk.lock = { print("lock") }
   host.desk.mission = { print("mission") }
+  host.desk.openBrowser = { onDone in print("browser"); onDone(window?.id ?? getpid()) }
   // SSH=<port> and SSH_KEY=<public key file> say where a stand-in for a locked Mac listens on this one.
   if let port = environment["SSH"].flatMap(Int.init), let key = environment["SSH_KEY"].flatMap({ try? String(contentsOfFile: $0, encoding: .utf8) }) { host.desk.neighborhood = loopback(ssh: (port, key), wake: 40_009) }
   host.locksAfterwards = true

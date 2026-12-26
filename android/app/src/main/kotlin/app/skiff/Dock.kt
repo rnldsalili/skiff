@@ -404,6 +404,7 @@ private fun More(session: Session, others: List<Device>, onSwitch: (Device) -> U
             if (session.web.isAvailable) Item(R.drawable.globe, "Website on the Mac", "Opens an address such as localhost:5173 here", then { session.typing.close(); session.web.show() })
             Item(R.drawable.sound, if (session.hasSound) "Turn sound off" else "Turn sound on", if (session.hasSound) "Stops playing the Mac's sound here" else "Plays the Mac's sound here", then(session::toggleSound))
             if (session.alertKey != null) Item(R.drawable.bell, if (session.hasAlerts) "Turn alerts off" else "Turn alerts on", "For the terminal, when a long command ends or a program needs you", then(onAlerts))
+            if (session.canOpenBrowser) Item(R.drawable.browser, "Browser", "Opens the Mac's own browser on this screen, with its tabs and sign-ins", then(session::openBrowser))
             if (session.isShaped != null) Item(R.drawable.phone, if (session.isShaped == true) "Turn ${LocalContext.current.here} display off" else "Use a ${LocalContext.current.here} display", "An extra Mac display in the shape of this screen, with bigger text", then(session::toggleShape))
             if (session.isSmart != null) Item(R.drawable.hand, if (session.isSmart == true) "Turn smart touch off" else "Turn smart touch on", "Taps find the button next to them, and the keyboard opens in text fields", then(session::toggleSmart))
             if (session.displays.size > 1) {

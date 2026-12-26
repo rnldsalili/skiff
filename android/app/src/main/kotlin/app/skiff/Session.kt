@@ -94,6 +94,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     private var isLive = false
     private var abilities by mutableStateOf(emptySet<String>())
     val canShow get() = "still" in abilities
+    val canOpenBrowser get() = "browser" in abilities
     var showing by mutableStateOf<Showing?>(null); private set
     var hasPicture by mutableStateOf(false); private set
     var displays by mutableStateOf(emptyList<Display>()); private set
@@ -187,6 +188,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         knowsShells = false
         offersShape = false; shape = null
         screen.isSmart = false
+        screen.isSlow = false
         if (inTerminal) attachTerminal()
         if (hasSound) control("sound") { put("on", true) }
         outbox?.let { outbox = null; send(it) }
@@ -203,6 +205,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         when (message.optString("t")) {
             "shape" -> shaped(message.optBoolean("on"))
             "touch" -> setSmart(!settings.getBoolean(EXACT, false))
+            "slow" -> screen.isSlow = message.optBoolean("on")
             "hit" -> screen.landed(message.getInt("n"), number("x"), number("y"))
             "caret" -> if (!inTerminal) {
                 screen.follow(Area(number("x"), number("y"), number("w"), number("h")))
@@ -351,7 +354,7 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
     /** The Mac first says that it can. After that, "off" is news only if it was asked for a display. */
     private fun shaped(isOn: Boolean) {
         val hasFailed = !isOn && shape != null
-        if (hasFailed) keepShape(false)
+        if (hasFailed) { shape = null; keepShape(false) }
         offersShape = true
         if (isShaped == null || hasFailed) isShaped = settings.getBoolean(SHAPED + mac.id, false)
         askForShape()
@@ -365,6 +368,15 @@ class Session(private val context: Activity, fleet: Fleet, val mac: Device, val 
         isShaped = on
         picked = null
         if (on) askForShape() else { shape = null; room = null; control("shape") { put("on", false) } }
+    }
+
+    /** The one that the user already uses on the Mac, unlike [web]. */
+    fun openBrowser() {
+        if (!control("browser")) { note = "The browser wasn't opened, because the connection was lost. Try again once you're connected."; return }
+        typing.close()
+        writing.isOpen = false
+        if (inTerminal) showTerminal(false)
+        if (isShaped == false) toggleShape() else if (isShaped == true) picked = null
     }
 
     /** The part of the screen that a display could fill, whenever that has settled. */

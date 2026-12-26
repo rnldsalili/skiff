@@ -1,9 +1,14 @@
 package app.skiff
 
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
 data class Area(val x: Float, val y: Float, val w: Float, val h: Float)
+
+/** A part of the Mac's screen, sent in [across] by [down] pixels. */
+data class Cut(val area: Area, val across: Int, val down: Int)
 
 /** Mac values are in points, phone values in pixels. */
 class Camera {
@@ -116,6 +121,38 @@ class Camera {
         pointerY = pointerY.coerceIn(max(y, 0f), max(max(y, 0f), min(y + free / scale, macH) - 1))
     }
 
+    /**
+     * What to ask the Mac for. Scrolling takes a multiple of the data once the Mac's pixels are scaled, so where it can this takes them as they are,
+     * with some margin around what is seen. The size stays the same at every zoom, because a new one restarts the video.
+     * [density] is the Mac's pixels per point, and [usual] how many pixels to ask for otherwise, for each of the phone's.
+     */
+    fun cut(density: Float, usual: Float, canTake: (Float) -> Boolean): Cut {
+        val whole = density / fit
+        val share = if (whole > usual && whole <= usual * MOST_EXTRA && canTake(whole)) whole else usual
+        val across = even(width * share)
+        val down = even(height * share)
+        val seen = seen
+        val w = across / density
+        val h = down / density
+        if (w > seen.w * MOST_MARGIN) return Cut(seen, across, down)
+        val area = Area(start(seen.x, seen.w, w, macW, density), start(seen.y, seen.h, h, macH, density), w, h)
+        return Cut(if (covers(area, seen)) area else seen, across, down)
+    }
+
+    private fun even(pixels: Float) = ceil((pixels - 0.01f) / 2).toInt() * 2
+
+    /** On a whole pixel of the Mac, and with the margin where there is something to see. */
+    private fun start(from: Float, size: Float, taken: Float, mac: Float, density: Float): Float {
+        val middle = from - (taken - size) / 2
+        val inside = if (taken <= mac) middle.coerceIn(0f, mac - taken) else middle
+        return floor(inside * density + 0.01f) / density
+    }
+
+    private fun covers(area: Area, seen: Area): Boolean {
+        fun covers(from: Float, size: Float, at: Float, length: Float, mac: Float) = from <= max(at, 0f) + 0.01f && from + size >= min(at + length, mac) - 0.01f
+        return covers(area.x, area.w, seen.x, seen.w, macW) && covers(area.y, area.h, seen.y, seen.h, macH)
+    }
+
     private fun slide(now: Float, from: Float, to: Float, room: Float, most: Float): Float {
         val zone = room / 4
         if (to > from && to > room - zone) { val start = max(from, room - zone); return now + (most - now) * (to - start) / (room - start) }
@@ -136,7 +173,11 @@ class Camera {
         y = keep(y, macH, free / scale)
     }
 
-    private companion object { const val MAX = 6f }
+    private companion object {
+        const val MAX = 6f
+        const val MOST_EXTRA = 1.25f // pixels in each direction. More costs too much on every new page
+        const val MOST_MARGIN = 1.4f
+    }
 }
 
 /** A video frame carries only two bits of its request number, so at most three requests may be unanswered. */

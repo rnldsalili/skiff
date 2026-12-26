@@ -26,7 +26,7 @@ import VirtualDisplay
   var isWatched = true {
     didSet {
       guard isWatched != oldValue else { return }
-      if !isWatched { Task { await windows.putBack() } } else if let area { bringWindow(to: area) }
+      if !isWatched { Task { await windows.putBack() } } else { bringWindow() }
     }
   }
 
@@ -35,6 +35,18 @@ import VirtualDisplay
   }
 
   var id: Int? { shown.map { Int($0.display.displayID) } }
+
+  func show() {
+    guard let id, !isInSight else { return }
+    isInSight = true
+    onShow(id)
+  }
+
+  /// The user asked for this app here. If it is in front already, macOS doesn't say that it became active.
+  func call(_ app: pid_t) {
+    windows.call(app)
+    bringWindow(of: app)
+  }
 
   func set(_ size: CGSize?) {
     wanted = size
@@ -92,7 +104,7 @@ import VirtualDisplay
     try? await Task.sleep(for: .milliseconds(300)) // the menu bar has to get here first
     guard let area = area else { return }
     await windows.refit(to: area)
-    bringWindow(to: area)
+    bringWindow()
   }
 
   nonisolated static func active() -> [(id: CGDirectDisplayID, frame: CGRect)] {
@@ -134,42 +146,76 @@ import VirtualDisplay
     return CGRect(x: free.minX, y: main.frame.maxY - free.maxY, width: free.width, height: free.height)
   }
 
-  private func bringWindow(to area: CGRect) { if isInSight, isWatched, let app = frontApp(), app != getpid() { windows.bring(from: app, to: area) } }
+  private func bringWindow(of app: pid_t? = nil) { if isInSight, isWatched, let area, let app = app ?? frontApp(), app != getpid() { windows.bring(from: app, to: area) } }
 
   private func watchApps() {
     observer = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-      MainActor.assumeIsolated { if let self, let area = self.area { self.bringWindow(to: area) } }
+      MainActor.assumeIsolated { self?.bringWindow() }
     }
   }
 }
 
 /// Brings the window that the user turns to onto the phone's display and remembers where it was. Other apps can be slow to answer, so this has its own queue.
 final class Windows {
-  private struct Moved { let window: AXUIElement, display: CGDirectDisplayID, place: CGRect; var size = CGSize.zero }
+  private struct Moved { let window: AXUIElement, display: CGDirectDisplayID, place: CGRect, wasFull: Bool; var size = CGSize.zero }
   private let queue = DispatchQueue(label: "app.skiff.windows", qos: .userInitiated)
-  private var moved: [Moved] = [], latest = 0, area = CGRect.zero // only on the queue
+  // Only on the queue. `called` is the app that the user asked for with a button, and `sought` the one whose window isn't here yet.
+  private var moved: [Moved] = [], latest = 0, area = CGRect.zero, called: pid_t?, sought: pid_t?
+
+  /// From now on this app gets more time to open a window, and its window comes even out of full screen.
+  func call(_ app: pid_t) { queue.async { [self] in (called, sought) = (app, nil) } }
 
   func bring(from app: pid_t, to area: CGRect) {
     queue.async { [self] in
-      latest += 1
       self.area = area
-      look(for: app, turn: latest, after: [0.4, 1, 2])
+      guard app != sought else { return }
+      latest += 1
+      sought = app
+      look(for: app, turn: latest, after: app == called ? [0.4, 1, 1, 2, 2, 4, 4] : [0.4, 1, 2])
     }
   }
 
-  /// An app that was just opened has no window yet.
-  private func look(for app: pid_t, turn: Int, after waits: [Double]) {
-    guard turn == latest else { return }
-    if let window = focusedWindow(of: app), let frame = frame(of: window) { return take(window, frame) }
-    guard let wait = waits.first else { return }
-    queue.asyncAfter(deadline: .now() + wait) { [weak self] in self?.look(for: app, turn: turn, after: Array(waits.dropFirst())) }
+  enum Step: Equatable { case take, wait, leaveFullScreen }
+
+  static func step(isMinimized: Bool, isFull: Bool, isHere: Bool, isCalled: Bool) -> Step {
+    if isMinimized { return .wait }
+    return isFull && isCalled && !isHere ? .leaveFullScreen : .take
   }
 
-  private func take(_ window: AXUIElement, _ frame: CGRect) {
-    guard !area.contains(CGPoint(x: frame.midX, y: frame.midY)), isMovable(window) else { return }
+  /// An app that was just opened has no window yet, and one that was minimized is still on its way out of the Dock.
+  private func look(for app: pid_t, turn: Int, after waits: [Double], leaving full: AXUIElement? = nil) {
+    guard turn == latest else { return }
+    var full = full, pause = 0.0
+    if let window = focusedWindow(of: app), let frame = frame(of: window) {
+      switch Self.step(isMinimized: isOn("AXMinimized", window), isFull: isOn(Self.fullScreen, window), isHere: isHere(frame), isCalled: app == called) {
+      case .take:
+        sought = nil
+        return take(window, frame, wasFull: full.map { CFEqual($0, window) } == true)
+      case .leaveFullScreen:
+        AXUIElementSetAttributeValue(window, Self.fullScreen as CFString, kCFBooleanFalse)
+        (full, pause) = (window, 1.5) // macOS moves the window itself until its animation is over
+      case .wait: break
+      }
+    }
+    guard let wait = waits.first else { sought = nil; return }
+    queue.asyncAfter(deadline: .now() + max(wait, pause)) { [weak self] in self?.look(for: app, turn: turn, after: Array(waits.dropFirst()), leaving: full) }
+  }
+
+  private static let fullScreen = "AXFullScreen"
+
+  private func isOn(_ attribute: String, _ window: AXUIElement) -> Bool {
+    var value: CFTypeRef?
+    AXUIElementCopyAttributeValue(window, attribute as CFString, &value)
+    return value as? Bool == true
+  }
+
+  private func isHere(_ frame: CGRect) -> Bool { area.contains(CGPoint(x: frame.midX, y: frame.midY)) }
+
+  private func take(_ window: AXUIElement, _ frame: CGRect, wasFull: Bool) {
+    guard !isHere(frame), isMovable(window) else { return }
     var index = moved.firstIndex { CFEqual($0.window, window) }
     if index == nil, let display = Self.display(of: frame) {
-      moved.append(Moved(window: window, display: display, place: frame.offsetBy(dx: -CGDisplayBounds(display).minX, dy: -CGDisplayBounds(display).minY)))
+      moved.append(Moved(window: window, display: display, place: frame.offsetBy(dx: -CGDisplayBounds(display).minX, dy: -CGDisplayBounds(display).minY), wasFull: wasFull))
       index = moved.count - 1
     }
     if let index { fit(index) }
@@ -192,10 +238,9 @@ final class Windows {
   }
 
   private func isMovable(_ window: AXUIElement) -> Bool {
-    var kind: CFTypeRef?, isFull: CFTypeRef?
+    var kind: CFTypeRef?
     AXUIElementCopyAttributeValue(window, kAXSubroleAttribute as CFString, &kind)
-    AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &isFull)
-    return [kAXStandardWindowSubrole, kAXDialogSubrole].contains(kind as? String) && isFull as? Bool != true
+    return [kAXStandardWindowSubrole, kAXDialogSubrole].contains(kind as? String) && !isOn(Self.fullScreen, window)
   }
 
   /// Where most of it is.
@@ -226,8 +271,10 @@ final class Windows {
 
   private func restore() {
     latest += 1
+    sought = nil
     for one in moved where CGDisplayIsActive(one.display) != 0 && isOurs(one) {
       setFrame(of: one.window, one.place.offsetBy(dx: CGDisplayBounds(one.display).minX, dy: CGDisplayBounds(one.display).minY))
+      if one.wasFull { AXUIElementSetAttributeValue(one.window, Self.fullScreen as CFString, kCFBooleanTrue) }
     }
     moved = []
   }

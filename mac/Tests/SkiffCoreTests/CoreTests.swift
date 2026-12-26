@@ -281,6 +281,26 @@ final class CoreTests: XCTestCase {
     XCTAssertNil(feed.still(of: CGRect(x: 900, y: 0, width: 50, height: 50)))
   }
 
+  func testAnUnscaledPartKeepsEveryPixel() {
+    _ = webRTCSettings
+    let factory = RTCPeerConnectionFactory(), feed = ScreenFeed(output: factory.videoSource(forScreenCast: true), pacer: Pacer())
+    var pixels: CVPixelBuffer?
+    CVPixelBufferCreate(nil, 400, 300, kCVPixelFormatType_32BGRA, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pixels)
+    CVPixelBufferLockBaseAddress(pixels!, [])
+    let row = CVPixelBufferGetBytesPerRow(pixels!), base = CVPixelBufferGetBaseAddress(pixels!)!
+    func isWhite(_ x: Int, _ y: Int) -> Bool { x < 400 && y < 300 && (x * 7 + y * 13) % 5 < 2 }
+    for y in 0..<300 { for x in 0..<400 { base.storeBytes(of: isWhite(x, y) ? 0xffffffff : 0xff000000, toByteOffset: y * row + x * 4, as: UInt32.self) } }
+    CVPixelBufferUnlockBaseAddress(pixels!, [])
+    feed.show(pixels!, scale: 2)
+    // Starts at pixel 101, 51 and reaches past the lower edge, as when buttons cover the end of the phone's screen.
+    let part = feed.preview(pixels!, Viewport(id: 1, x: 50.5, y: 25.5, w: 128, h: 150, pw: 256, ph: 300))!
+    CVPixelBufferLockBaseAddress(part, .readOnly); defer { CVPixelBufferUnlockBaseAddress(part, .readOnly) }
+    let light = CVPixelBufferGetBaseAddressOfPlane(part, 0)!.assumingMemoryBound(to: UInt8.self), across = CVPixelBufferGetBytesPerRowOfPlane(part, 0)
+    var wrong = 0
+    for y in 0..<300 { for x in 0..<256 where abs(Int(light[y * across + x]) - (isWhite(x + 101, y + 51) ? 235 : 16)) > 2 { wrong += 1 } }
+    XCTAssertEqual(wrong, 0)
+  }
+
   func testSoundSurvivesTheTripAndLatePacketsDoNot() {
     let encoder = SoundEncoder(), decoder = SoundDecoder()
     var at = 0, order = SoundOrder(), packets: [Data] = []
@@ -436,8 +456,10 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(events[2].getIntegerValueField(.mouseEventClickState), 2)
   }
 
-  func testPacerSendsRoughThenSharpens() {
+  func testPacerSendsRoughThenSharpens() { VideoCodec.allCases.forEach(sendsRoughThenSharpens) }
+  private func sendsRoughThenSharpens(_ codec: VideoCodec) {
     let pacer = Pacer(), pixels = 1080.0 * 2280
+    pacer.use(codec)
     pacer.setRate(kbps: 1000)
     pacer.note(changed: 1)
     XCTAssertEqual(pacer.nextQuality(pixels: pixels, now: 1000), Pacer.roughest)
@@ -454,17 +476,19 @@ final class CoreTests: XCTestCase {
     XCTAssertEqual(pacer.nextQuality(pixels: pixels, now: now), Pacer.roughest, "a sharp, still picture costs nothing")
   }
 
-  func testOnlyExpensivePolishingWaitsForTyping() {
+  func testOnlyExpensivePolishingWaitsForTyping() { VideoCodec.allCases.forEach(onlyExpensivePolishingWaits) }
+  private func onlyExpensivePolishingWaits(_ codec: VideoCodec) {
     let pacer = Pacer(), pixels = 1080.0 * 2280
+    pacer.use(codec)
     var now = 0.0
     func sharpen(to quality: Int) {
       while pacer.nextQuality(pixels: pixels, now: now) > quality { now += 1000 }
     }
     pacer.setRate(kbps: 1500)
     pacer.note(changed: 1)
-    sharpen(to: Pacer.readable + 1)
+    sharpen(to: codec.measured.readable + 1)
     XCTAssertFalse(pacer.isPolishing, "text comes first until it can be read")
-    sharpen(to: Pacer.readable)
+    sharpen(to: codec.measured.readable)
     XCTAssertTrue(pacer.isPolishing)
     pacer.note(changed: 0.01)
     XCTAssertFalse(pacer.isPolishing, "what was typed never waits")
@@ -472,8 +496,84 @@ final class CoreTests: XCTestCase {
     pacer.setRate(kbps: 40_000)
     XCTAssertFalse(pacer.isPolishing, "a fast link has room for both")
     pacer.setRate(kbps: 1500)
-    sharpen(to: Pacer.sharpest)
+    sharpen(to: codec.measured.sharpest)
     XCTAssertFalse(pacer.isPolishing, "nothing left to do")
+  }
+
+  func testAKeyDoesNotPayForThePictureAroundItInHEVC() {
+    let pacer = Pacer(), pixels = 1080.0 * 2280
+    pacer.use(.hevc)
+    pacer.setRate(kbps: 1500)
+    pacer.note(changed: 1)
+    var now = 0.0, shown = pacer.nextQuality(pixels: pixels, now: now)
+    while shown > VideoCodec.hevc.measured.readable {
+      now += 1000
+      shown = pacer.nextQuality(pixels: pixels, now: now)
+      pacer.sent(bytes: 25_000, isKey: false, now: now)
+    }
+    XCTAssertTrue(pacer.isPolishing)
+    pacer.note(changed: 0.01)
+    XCTAssertGreaterThan(pacer.nextQuality(pixels: pixels, now: now + 10), shown)
+    pacer.sent(bytes: 1000, isKey: false, now: now + 10)
+    XCTAssertFalse(pacer.isPolishing, "what was typed is still rough")
+    XCTAssertEqual(pacer.nextQuality(pixels: pixels, now: now + 1000), shown, "the rest never got rougher")
+    XCTAssertTrue(pacer.isPolishing)
+    pacer.setRate(kbps: 100_000)
+    while !pacer.isSharp { now += 1000; _ = pacer.nextQuality(pixels: pixels, now: now); pacer.sent(bytes: 200_000, isKey: false, now: now) }
+    pacer.setRate(kbps: 1500)
+    pacer.note(changed: 0.01)
+    XCTAssertGreaterThan(pacer.nextQuality(pixels: pixels, now: now + 10), VideoCodec.hevc.measured.sharpest)
+    XCTAssertFalse(pacer.isSharp)
+    XCTAssertEqual(pacer.nextQuality(pixels: pixels, now: now + 1000), VideoCodec.hevc.measured.sharpest)
+    XCTAssertTrue(pacer.isSharp)
+  }
+
+  func testOnlyALinkThatStaysSlowGetsFewerPixels() {
+    let pacer = Pacer()
+    var said: [Bool] = []
+    pacer.onSlow = { said.append($0) }
+    pacer.use(.hevc)
+    pacer.setRate(kbps: 1400, now: 0)
+    pacer.setRate(kbps: 8000, now: 500)
+    pacer.setRate(kbps: 1400, now: 900)
+    pacer.setRate(kbps: 1500, now: 1800)
+    XCTAssertEqual(said, [], "every link starts low, and any can dip")
+    _ = pacer.nextQuality(pixels: 1200 * 2400, now: 1900)
+    XCTAssertEqual(said, [true], "even if the estimate doesn't change again")
+    pacer.setRate(kbps: 2500, now: 2000)
+    pacer.setRate(kbps: 2500, now: 60_000)
+    pacer.setRate(kbps: 3500, now: 61_000)
+    pacer.setRate(kbps: 2500, now: 65_000)
+    pacer.setRate(kbps: 3500, now: 65_500)
+    pacer.setRate(kbps: 3500, now: 70_400)
+    XCTAssertEqual(said, [true], "it has to be clearly faster for a while")
+    pacer.setRate(kbps: 3500, now: 70_500)
+    XCTAssertEqual(said, [true, false])
+  }
+
+  func testH264KeepsTheMacsPixelsOnASlowLink() {
+    let pacer = Pacer()
+    var said: [Bool] = []
+    pacer.onSlow = { said.append($0) }
+    for now in stride(from: 0.0, to: 10_000, by: 500) { pacer.setRate(kbps: 300, now: now) }
+    XCTAssertEqual(said, [])
+    pacer.use(.hevc)
+    for now in [10_000.0, 11_000] { pacer.setRate(kbps: 300, now: now) }
+    pacer.use(.h264)
+    for now in [11_500.0, 16_500] { pacer.setRate(kbps: 300, now: now) }
+    XCTAssertEqual(said, [true, false])
+  }
+
+  func testPacerForgetsHEVCWhenH264TakesOver() {
+    let fresh = Pacer(), used = Pacer()
+    used.use(.hevc)
+    used.setRate(kbps: 1000)
+    used.note(changed: 1)
+    _ = used.nextQuality(pixels: 1080 * 2280, now: 0)
+    used.sent(bytes: 1000, isKey: false, now: 0)
+    used.use(.h264)
+    for pacer in [fresh, used] { pacer.setRate(kbps: 10_000); pacer.note(changed: 0.2) }
+    XCTAssertEqual(fresh.nextQuality(pixels: 1080 * 2280, now: 50), used.nextQuality(pixels: 1080 * 2280, now: 50))
   }
 
   func testHeavyTerminalOutputArrivesWholeInFewMessages() {

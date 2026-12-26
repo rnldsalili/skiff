@@ -77,6 +77,8 @@ public struct Desk {
   /// ⌃⌘Q. Looking up the key needs the main thread, so this must not run on it.
   public var lock: () -> Void = { DispatchQueue.global().async { Input().key("q", modifiers: ["cmd", "ctrl"]) } }
   public var mission: () -> Void = { NSWorkspace.shared.open(URL(filePath: "/System/Applications/Mission Control.app")) }
+  /// Answers on any thread, with nothing if no browser opened.
+  public var openBrowser: (_ onDone: @escaping (_ app: pid_t?) -> Void) -> Void = Browser.open
   public var outline: Outline = SystemOutline()
   /// The app that the user is in, whose window goes along to the phone's display.
   public var frontApp: () -> pid_t? = { NSWorkspace.shared.frontmostApplication?.processIdentifier }

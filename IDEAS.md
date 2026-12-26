@@ -34,7 +34,6 @@ Nice-to-have features for Skiff, from research done in December 2026. None of th
 | Idea | What you would get | Size |
 |---|---|---|
 | Pixel-perfect text | A perfectly sharp picture whenever the screen stands still | M |
-| HEVC video | The same picture with less data | M |
 | 120 frames per second | Smoother movement on fast screens | S |
 | Data saver | A limit for mobile data | S |
 | Paper mode ★ | Sharp still pictures and plain text when the connection is very bad | M |

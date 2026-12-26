@@ -65,9 +65,10 @@ class Link(
         PeerConnectionFactory.initialize(
             PeerConnectionFactory.InitializationOptions.builder(context.applicationContext).createInitializationOptions(),
         )
+        context.resources.displayMetrics.let { Decoder.prepare(it.widthPixels.toFloat(), it.heightPixels.toFloat()) }
         factory = PeerConnectionFactory.builder()
             .setFieldTrials("WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/") // show frames on arrival
-            .setVideoDecoderFactory(Decoder.Factory(surface))
+            .setVideoDecoderFactory(Decoder.Factory(surface) { main.post { if (!closed) retry(0) } })
             .createPeerConnectionFactory()
         fleet.link = this
         listener.onStatus(Status.Connecting)

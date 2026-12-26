@@ -1,4 +1,4 @@
-// Usage: Bench <kbps> <round trip ms> <loss %> [builtin] [bulk: a download at the same time, or flood: one that holds nothing back], or Bench host, control, shape, devices, rescue or touch
+// Usage: Bench <kbps> <round trip ms> <loss %> [builtin, or hevc] [bulk: a download at the same time, or flood: one that holds nothing back], or Bench host, control, shape, devices, rescue or touch
 import AppKit
 import SkiffCore
 import WebRTC
@@ -15,7 +15,7 @@ if arguments.count > 4 {
   if arguments[1] == "control" { await runControl(code: arguments[2], folder: URL(filePath: arguments[3]), hostFolder: URL(filePath: arguments[4]), hold: arguments.contains("hold")) }
 }
 let kbps = Double(arguments[1])!, roundTrip = Double(arguments[2])!, loss = Double(arguments[3])! / 100
-let builtin = arguments.contains("builtin")
+let builtin = arguments.contains("builtin"), hevc = arguments.contains("hevc")
 let (W, H) = (1080, 2280)
 
 final class Hop {
@@ -124,7 +124,7 @@ _ = webRTCSettings
 let pacer = Pacer()
 let factory = builtin
   ? RTCPeerConnectionFactory(encoderFactory: RTCVideoEncoderFactoryH264(), decoderFactory: RTCVideoDecoderFactoryH264())
-  : RTCPeerConnectionFactory(encoderFactory: EncoderFactory(pacer: pacer), decoderFactory: RTCVideoDecoderFactoryH264())
+  : RTCPeerConnectionFactory(encoderFactory: EncoderFactory(pacer: pacer), decoderFactory: hevc ? BothDecoders() : RTCVideoDecoderFactoryH264())
 let config = RTCConfiguration(); config.sdpSemantics = .unifiedPlan
 let none = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
 let mac = Peer(), phone = Peer(), toPhone = Hop(), toMac = Hop(), sink = Sink()
@@ -160,7 +160,9 @@ load?.start()
 
 var sent: [Double] = []
 let jump = 420
+var scrolled = 0
 for i in 0..<jump + 1 {
+  if i == 180 { scrolled = toPhone.bytes }
   let p = i < 180 ? screen(i, side: 0, scroll: i * 12, typed: 0) : i < jump ? screen(i, side: 0, scroll: 2160, typed: (i - 180) / 6) : screen(i, side: 1, scroll: 0, typed: 0)
   if i == 0 { feed.look(at: Viewport(id: 1, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H)) }
   if i == jump { feed.look(at: Viewport(id: 2, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H)) }
@@ -178,7 +180,8 @@ func stats() async -> String {
   let out = v.first { $0.type == "outbound-rtp" }?.values as? [String: NSObject] ?? [:], pair = v.first { $0.type == "candidate-pair" && $0.values["nominated"] as? Bool == true }?.values as? [String: NSObject] ?? [:]
   let into = await phone.pc.statistics().statistics.values.first { $0.type == "inbound-rtp" }?.values as? [String: NSObject] ?? [:]
   func n(_ d: [String: NSObject], _ k: String) -> Double { (d[k] as? NSNumber)?.doubleValue ?? 0 }
-  return String(format: "estimate %.0f kbps, encoder target %.0f, encoded %.0f, keys %.0f, resent packets %.0f, full pictures asked %.0f, freezes %.0f, buffer wait %.0f ms", n(pair, "availableOutgoingBitrate") / 1000, n(out, "targetBitrate") / 1000, n(out, "framesEncoded"), n(out, "keyFramesEncoded"), n(out, "retransmittedPacketsSent"), n(out, "pliCount"), n(into, "freezeCount"), 1000 * n(into, "jitterBufferDelay") / max(1, n(into, "jitterBufferEmittedCount")))
+  let codec = v.first { $0.id == out["codecId"] as? String }?.values["mimeType"] as? String ?? "no codec"
+  return codec + String(format: ", estimate %.0f kbps, encoder target %.0f, encoded %.0f, keys %.0f, resent packets %.0f, full pictures asked %.0f, freezes %.0f, buffer wait %.0f ms", n(pair, "availableOutgoingBitrate") / 1000, n(out, "targetBitrate") / 1000, n(out, "framesEncoded"), n(out, "keyFramesEncoded"), n(out, "retransmittedPacketsSent"), n(out, "pliCount"), n(into, "freezeCount"), 1000 * n(into, "jitterBufferDelay") / max(1, n(into, "jitterBufferEmittedCount")))
 }
 let got = sink.lock.withLock { sink.got }
 func report(_ name: String, _ range: Range<Int>) {
@@ -189,10 +192,16 @@ func report(_ name: String, _ range: Range<Int>) {
   guard let last = delays.last else { return print(name, "nothing arrived") }
   print(String(format: "  %@ frames %d | delay p50 %.0f p95 %.0f max %.0f ms | longest gap %.0f ms", name, delays.count, delays[delays.count / 2], delays[Int(Double(delays.count) * 0.95)], last, gap))
 }
+/// Frames that never went out also count here, by the later one that showed their key.
+func reportKeys(_ range: Range<Int>) {
+  let delays = range.filter { sent[$0] > 0 }.compactMap { key in got.first { $0.frame >= key }.map { $0.at - sent[key] } }.sorted()
+  guard let last = delays.last else { return }
+  print(String(format: "  every key %d | delay p50 %.0f mean %.0f p95 %.0f max %.0f ms", delays.count, delays[delays.count / 2], delays.reduce(0, +) / Double(delays.count), delays[Int(Double(delays.count) * 0.95)], last))
+}
 print("\(builtin ? "built-in" : "low-latency") encoder, \(Int(kbps)) kbps, \(Int(roundTrip)) ms round trip, \(loss * 100)% loss")
-report("scroll ", 60..<180); report("typing ", 200..<jump); report("jump   ", jump..<jump + 1)
+report("scroll ", 60..<180); report("typing ", 200..<jump); reportKeys(200..<jump); report("jump   ", jump..<jump + 1)
 let still = { () -> [UInt8] in let v = Viewport(id: 0, x: 0, y: 0, w: Double(W), h: Double(H), pw: W, ph: H); return luma(feed.preview(screen(jump, side: 1, scroll: 0, typed: 0), v)!) }()
-print("  " + (await stats()))
+print("  " + (await stats()) + ", sent \(scrolled / 1000) KB until the scrolling ended")
 if let load { print("  " + load.report()) }
 print("  sharpness after the jump: " + sink.history.prefix(14).map { String(format: "%.0fms %.1fdB", $0.0 - sent[jump], psnr($0.1, still)) }.joined(separator: ", "))
 if let final = sink.last { print(String(format: "  sharpness of the still page %.1f dB | viewport tag on it %d (want 2) | idle traffic %.0f kbps", psnr(final, still), got.last!.tag, Double(toPhone.bytes - settled) * 8 / 1000)) }

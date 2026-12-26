@@ -58,6 +58,14 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
     private var macDensity = 2f // pixels per point
     private var wanted = false
     private val ask = Runnable { wanted = false; askForView() }
+    private var asked: Cut? = null
+    /** Whether fewer pixels now matter more than the Mac's own. */
+    var isSlow = false
+        set(value) {
+            if (value == field) return
+            field = value
+            if (!wanted) { wanted = true; postDelayed(ask, 50) }
+        }
 
     init {
         addView(video)
@@ -76,6 +84,7 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
         macDensity = pixelsAcross / w
         camera.setMac(w, h, x, y)
         views.startOver()
+        asked = null
         pointer.visibility = VISIBLE
         changed(isNew = true)
         removeCallbacks(ask); ask.run()
@@ -136,15 +145,16 @@ class ScreenView(context: Context, private val send: (channel: String, message: 
 
     private fun askForView() {
         if (!camera.isReady) { wanted = false; return }
-        val area = camera.seen
-        val id = views.ask(area) ?: run { wanted = true; postDelayed(ask, 50); return }
         // More pixels than this costs bandwidth without making text easier to read.
         val useful = minOf(maxOf(1080f / minOf(width, height), 2.625f / resources.displayMetrics.density), macDensity / camera.fit)
         val encodable = minOf(4096f / maxOf(width, height), sqrt(4096f * 2304 / (width.toFloat() * height)))
-        val asked = minOf(1f, useful, encodable)
-        val shrink = asked * Decoder.limit(width * asked, height * asked)
-        val message = JSONObject().put("t", "view").put("n", id).put("x", area.x).put("y", area.y).put("w", area.w).put("h", area.h)
-        send("control", message.put("pw", (width * shrink).roundToInt() and 1.inv()).put("ph", (height * shrink).roundToInt() and 1.inv()))
+        val most = minOf(1f, useful, encodable)
+        val cut = camera.cut(macDensity, most * Decoder.limit(width * most, height * most)) { !isSlow && it <= encodable && Decoder.limit(width * it, height * it) == 1f }
+        if (cut == asked) { wanted = false; return }
+        val id = views.ask(cut.area) ?: run { wanted = true; postDelayed(ask, 50); return }
+        asked = cut
+        val area = cut.area
+        send("control", JSONObject().put("t", "view").put("n", id).put("x", area.x).put("y", area.y).put("w", area.w).put("h", area.h).put("pw", cut.across).put("ph", cut.down))
     }
 
     private val slop = ViewConfiguration.get(context).scaledTouchSlop

@@ -2,13 +2,60 @@ import Foundation
 import VideoToolbox
 import WebRTC
 
-/// H.264 through Apple's low-latency encoder mode, which WebRTC's built-in encoder does not turn on.
+public enum VideoCodec: CaseIterable {
+  case hevc, h264 // best first
+
+  /// H.264 is Constrained High, level 5.2: 4096 by 2304 pixels at 56 frames per second. HEVC is Main at the same level.
+  public var info: RTCVideoCodecInfo {
+    switch self {
+    case .hevc: RTCVideoCodecInfo(name: "H265", parameters: ["profile-id": "1", "tier-flag": "0", "level-id": "156", "tx-mode": "SRST"])
+    case .h264: RTCVideoCodecInfo(name: "H264", parameters: ["profile-level-id": "640c34", "packetization-mode": "1", "level-asymmetry-allowed": "1"])
+    }
+  }
+
+  fileprivate var type: CMVideoCodecType { self == .hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264 }
+  fileprivate var profile: CFString { self == .hevc ? kVTProfileLevel_HEVC_Main_AutoLevel : kVTProfileLevel_H264_ConstrainedHigh_AutoLevel }
+  fileprivate var packets: RTCCodecSpecificInfo {
+    guard self == .h264 else { return NoCodecInfo() }
+    let info = RTCCodecSpecificInfoH264()
+    info.packetizationMode = .nonInterleaved
+    return info
+  }
+
+  /// Not every Mac has a low-latency HEVC encoder that takes a quality for every frame.
+  static let encodable = allCases.filter { codec in
+    guard codec != .h264 else { return true }
+    guard let session = lowLatencySession(codec, width: 1280, height: 720) else { return false }
+    defer { VTCompressionSessionInvalidate(session) }
+    var canSetQuality: CFBoolean?
+    let status = withUnsafeMutablePointer(to: &canSetQuality) { VTSessionCopyProperty(session, key: kVTCompressionPropertyKey_SupportsBaseFrameQP, allocator: nil, valueOut: $0) }
+    return status == noErr && canSetQuality == kCFBooleanTrue
+  }
+}
+
+/// WebRTC has a class for this only for H.264, and packs HEVC by the codec that was agreed on.
+private final class NoCodecInfo: NSObject, RTCCodecSpecificInfo {}
+
+private func lowLatencySession(_ codec: VideoCodec, width: Int32, height: Int32) -> VTCompressionSession? {
+  var session: VTCompressionSession?
+  let spec = [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary
+  let status = VTCompressionSessionCreate(
+    allocator: nil, width: width, height: height, codecType: codec.type, encoderSpecification: spec,
+    imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
+    compressionSessionOut: &session)
+  return status == noErr ? session : nil
+}
+
+/// Apple's low-latency encoder mode, which WebRTC's built-in encoder does not turn on.
 public final class LowLatencyEncoder: NSObject, RTCVideoEncoder {
   private var session: VTCompressionSession?
   private var callback: RTCVideoEncoderCallback?
   private var width: Int32 = 0, height: Int32 = 0
-  private let pacer: Pacer
-  init(pacer: Pacer) { self.pacer = pacer }
+  private let codec: VideoCodec, pacer: Pacer
+  init(_ codec: VideoCodec, pacer: Pacer) {
+    (self.codec, self.pacer) = (codec, pacer)
+    pacer.use(codec)
+  }
 
   public func setCallback(_ callback: RTCVideoEncoderCallback?) { self.callback = callback }
   public func implementationName() -> String { "Skiff VideoToolbox" }
@@ -19,18 +66,20 @@ public final class LowLatencyEncoder: NSObject, RTCVideoEncoder {
   public var supportsNativeHandle: Bool { true }
 
   public func startEncode(with settings: RTCVideoEncoderSettings, numberOfCores: Int32) -> Int {
+    if start(settings) { return 0 }
+    _ = release()
+    return codec == .h264 ? -1 : 0 // WebRTC goes on with H.264 when a frame fails, but not when the start does
+  }
+
+  private func start(_ settings: RTCVideoEncoderSettings) -> Bool {
     _ = release()
     width = Int32(settings.width); height = Int32(settings.height)
-    let spec = [kVTVideoEncoderSpecification_EnableLowLatencyRateControl: true] as CFDictionary
-    let status = VTCompressionSessionCreate(
-      allocator: nil, width: width, height: height, codecType: kCMVideoCodecType_H264, encoderSpecification: spec,
-      imageBufferAttributes: nil, compressedDataAllocator: nil, outputCallback: nil, refcon: nil,
-      compressionSessionOut: &session)
-    guard status == noErr, let session else { return -1 }
+    session = lowLatencySession(codec, width: width, height: height)
+    guard let session else { return false }
     let properties: [CFString: Any] = [
       kVTCompressionPropertyKey_RealTime: true,
       kVTCompressionPropertyKey_AllowFrameReordering: false,
-      kVTCompressionPropertyKey_ProfileLevel: kVTProfileLevel_H264_ConstrainedHigh_AutoLevel,
+      kVTCompressionPropertyKey_ProfileLevel: codec.profile,
       kVTCompressionPropertyKey_ExpectedFrameRate: 60,
       kVTCompressionPropertyKey_AverageBitRate: 100_000_000, // out of the way: Pacer sets the quality of every frame
       kVTCompressionPropertyKey_MaxKeyFrameInterval: 1_000_000, // only when the other device asks for one
@@ -38,9 +87,9 @@ public final class LowLatencyEncoder: NSObject, RTCVideoEncoder {
       kVTCompressionPropertyKey_TransferFunction: kCVImageBufferTransferFunction_ITU_R_709_2,
       kVTCompressionPropertyKey_YCbCrMatrix: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
     ]
-    guard VTSessionSetProperties(session, propertyDictionary: properties as CFDictionary) == noErr else { return -1 }
+    guard VTSessionSetProperties(session, propertyDictionary: properties as CFDictionary) == noErr else { return false }
     _ = setBitrate(settings.startBitrate, framerate: 60)
-    return VTCompressionSessionPrepareToEncodeFrames(session) == noErr ? 0 : -1
+    return VTCompressionSessionPrepareToEncodeFrames(session) == noErr
   }
 
   public func setBitrate(_ bitrateKbit: UInt32, framerate: UInt32) -> Int32 {
@@ -59,7 +108,7 @@ public final class LowLatencyEncoder: NSObject, RTCVideoEncoder {
     let status = VTCompressionSessionEncodeFrame(
       session, imageBuffer: pixels, presentationTimeStamp: CMTime(value: frame.timeStampNs, timescale: 1_000_000_000),
       duration: .invalid, frameProperties: options as CFDictionary, infoFlagsOut: nil
-    ) { [callback, pacer, width, height] status, _, sample in
+    ) { [callback, codec, pacer, width, height] status, _, sample in
       guard status == noErr, let sample, let (data, isKey) = annexB(sample) else { return }
       pacer.sent(bytes: data.count, isKey: isKey, now: nowMs())
       let image = RTCEncodedImage()
@@ -72,9 +121,7 @@ public final class LowLatencyEncoder: NSObject, RTCVideoEncoder {
       image.frameType = isKey ? .videoFrameKey : .videoFrameDelta
       image.contentType = .screenshare
       if trace { print(String(format: "    enc %.0f %@ %d B q%d %.1f ms", started * 1000, isKey ? "KEY" : "p", data.count, quality, (Date().timeIntervalSince1970 - started) * 1000)) }
-      let info = RTCCodecSpecificInfoH264()
-      info.packetizationMode = .nonInterleaved
-      _ = callback?(image, info)
+      _ = callback?(image, codec.packets)
     }
     return status == noErr ? 0 : -1
   }
@@ -99,11 +146,11 @@ private func annexB(_ sample: CMSampleBuffer) -> (Data, Bool)? {
   let isKey = !(attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
   var out = Data(capacity: CMBlockBufferGetDataLength(block) + 128)
   if isKey {
-    for index in 0..<2 {
+    let isHEVC = CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC
+    let parameterSet = isHEVC ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex
+    for index in 0..<(isHEVC ? 3 : 2) {
       var pointer: UnsafePointer<UInt8>?, size = 0
-      guard CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-        format, parameterSetIndex: index, parameterSetPointerOut: &pointer, parameterSetSizeOut: &size,
-        parameterSetCountOut: nil, nalUnitHeaderLengthOut: nil) == noErr, let pointer else { return nil }
+      guard parameterSet(format, index, &pointer, &size, nil, nil) == noErr, let pointer else { return nil }
       out.append(contentsOf: start); out.append(pointer, count: size)
     }
   }
@@ -120,11 +167,10 @@ private func annexB(_ sample: CMSampleBuffer) -> (Data, Bool)? {
 }
 
 public final class EncoderFactory: NSObject, RTCVideoEncoderFactory {
-  /// Constrained High, level 5.2: 4096 by 2304 pixels at 56 frames per second.
-  public static let codec = RTCVideoCodecInfo(
-    name: "H264", parameters: ["profile-level-id": "640c34", "packetization-mode": "1", "level-asymmetry-allowed": "1"])
   private let pacer: Pacer
   public init(pacer: Pacer) { self.pacer = pacer }
-  public func createEncoder(_ info: RTCVideoCodecInfo) -> RTCVideoEncoder? { LowLatencyEncoder(pacer: pacer) }
-  public func supportedCodecs() -> [RTCVideoCodecInfo] { [Self.codec] }
+  public func createEncoder(_ info: RTCVideoCodecInfo) -> RTCVideoEncoder? {
+    VideoCodec.allCases.first { $0.info.name == info.name }.map { LowLatencyEncoder($0, pacer: pacer) }
+  }
+  public func supportedCodecs() -> [RTCVideoCodecInfo] { VideoCodec.encodable.map(\.info) }
 }

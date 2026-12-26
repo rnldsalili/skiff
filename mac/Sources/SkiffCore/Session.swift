@@ -48,6 +48,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     touch = Touch(outline: desk.outline)
     super.init()
     input.post = desk.post
+    pacer.onSlow = { [weak self] isSlow in DispatchQueue.main.async { self?.say(Message(t: "slow", on: isSlow)) } }
 
     let config = RTCConfiguration()
     config.sdpSemantics = .unifiedPlan
@@ -143,7 +144,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     } else { choose(nil) }
     pipes.withLockUnchecked { $0 = [:] }
     say(Message(t: "alerts", s: alerts.key, on: alerts.reaches(controller.id)))
-    say(Message(t: "can", m: ["typed", "still", "away"] + Pipe.labels))
+    say(Message(t: "can", m: ["typed", "still", "away", "browser"] + Pipe.labels))
     rescue.card(for: controller.id) { [weak self] in self?.say(Message(t: "card", b: $1, s: $0)) }
     terminals.listen { [weak self] in self?.say(Message(t: "terminals", d: $0)) }
     // Whoever doesn't know these never asks for them.
@@ -189,14 +190,30 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
       say(Message(t: "shape", on: size != nil))
       return choose(nil)
     }
-    MainActor.assumeIsolated {
-      if phoneDisplay == nil {
-        phoneDisplay = PhoneDisplay(frontApp: desk.frontApp) { [weak self] isOn, hasFailed in
-          self?.say(Message(t: "shape", on: isOn))
-          if hasFailed { self?.note("Your Mac couldn’t add a display in this shape. Try again.") }
-        } onShow: { [weak self] in self?.choose($0) }
+    MainActor.assumeIsolated { extraDisplay().set(size) }
+  }
+
+  @MainActor private func extraDisplay() -> PhoneDisplay {
+    if let phoneDisplay { return phoneDisplay }
+    let new = PhoneDisplay(frontApp: desk.frontApp) { [weak self] isOn, hasFailed in
+      self?.say(Message(t: "shape", on: isOn))
+      if hasFailed { self?.note("Your Mac couldn’t add a display in this shape. Try again.") }
+    } onShow: { [weak self] in self?.choose($0) }
+    phoneDisplay = new
+    return new
+  }
+
+  /// Main thread. The phone's display may be there already, still be on its way or never come.
+  private func openBrowser() {
+    guard !isClosed, isConnected else { return }
+    if desk.demo?.displays.contains(where: { $0.id == Self.demoDisplay }) == true { choose(Self.demoDisplay) }
+    MainActor.assumeIsolated { phoneDisplay?.show() }
+    desk.openBrowser { [weak self] app in
+      DispatchQueue.main.async {
+        guard let self, !self.isClosed else { return }
+        guard let app else { return self.note("Your Mac couldn’t open its browser. Try again.") }
+        MainActor.assumeIsolated { self.extraDisplay().call(app) }
       }
-      phoneDisplay?.set(size)
     }
   }
   private static let demoDisplay = 1000
@@ -310,6 +327,7 @@ final class Session: NSObject, RTCPeerConnectionDelegate, RTCDataChannelDelegate
     case "resize": line.resize(cols: cells(m.w, 80), rows: cells(m.h, 24))
     case "display": DispatchQueue.main.async { [weak self] in self?.choose(m.n) }
     case "do": if m.s == "mission" { DispatchQueue.main.async(execute: desk.mission) } else if m.s == "lock" { desk.lock() }
+    case "browser": DispatchQueue.main.async { [weak self] in self?.openBrowser() }
     case "getclip": DispatchQueue.main.async { [weak self] in self?.sendClipboard() }
     case "clip": if let text = m.s { DispatchQueue.main.async { [desk] in Clipboard.put(text, on: desk.clipboard) } }
     case "sound": DispatchQueue.main.async { [weak self] in self?.switchSound(m.on == true) }

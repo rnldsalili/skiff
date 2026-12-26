@@ -10,6 +10,7 @@ With Skiff you can:
 - type commands in a terminal on your Mac
 - copy text between your devices
 - send files to your Mac, and get files from it on your phone
+- use the browser on your Mac, with its tabs and sign-ins, on your phone
 - open a website that runs on your Mac, such as `localhost:5173`, on your phone
 - hear your Mac's sound
 - get an alert on your phone when a long command ends or a coding agent needs you
@@ -81,7 +82,7 @@ Your phone or tablet screen works like a trackpad.
 | Tap with two fingers | Right-click |
 | Slide two fingers | Scroll |
 
-Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff only sends the part you're looking at, so small text stays sharp.
+Pinch to zoom in on your own view. Nothing changes on the Mac, and Skiff sends little more than the part you're looking at, so small text stays sharp.
 
 **Smart touch** helps you hit small things:
 
@@ -107,6 +108,7 @@ It works in apps that tell macOS what is on their screen. Some, such as many mad
 
 - **Fit a window to your screen:** tap **Fit window** on Android, or click **Fit Window** in the toolbar on a Mac. It reshapes the Mac's front window to match your screen. Choose it again to put the window back.
 - **Use a display in the shape of your screen (Android):** choose **More > Use a phone display** (or **tablet display**). The Mac gets an extra display that fills your screen, with text you can read without zooming. The window you're working in moves there, and so does the window of every app you switch to. The Mac's own displays don't change. When you turn it off or leave, those windows go back to their old place and size. Skiff remembers this choice for each Mac.
+- **Open the Mac's browser (Android):** choose **More > Browser**. The browser you use on the Mac, with its tabs and sign-ins, comes to the front and fills your screen. If it has no window, it opens one. This also turns on the phone or tablet display from above, which stays on until you turn it off. If your Mac can't add a display, the browser only comes to the front there.
 - **Open a terminal:** choose **Terminal** to type commands instead of viewing the screen. Because it only sends text, it stays quick on a slow connection, and keeps running if the connection drops.
 - **Use several terminals:** tap **+** above the terminal to open another one in the same folder, up to 10. Each tab shows its folder and what it runs. An orange dot means that something happened there while you looked elsewhere. Closing a tab ends what runs in it.
 - **Write a longer text (Android):** tap **Write** in the terminal, or **write** above the buttons when you see the Mac's screen. It's a normal text box, so autocorrect, swiping and dictation work. **Send** also presses Return, and **Type only** doesn't. In the terminal, all lines arrive as one paste. A program that would run each line by itself gets nothing, and Skiff tells you. What isn't sent yet stays there for each terminal until Android closes Skiff.

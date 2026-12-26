@@ -79,6 +79,24 @@ class GestureTest {
         assertEquals(sent.map { it.getInt("n") }.sorted(), sent.map { it.getInt("n") })
     }
 
+    @Test fun aSlowLinkGetsFewerPixelsUntilItIsFastAgain() {
+        fun asked(waitMs: Long = 5000, change: () -> Unit): List<List<Int>> {
+            phone.runOnMainSync { sent.clear(); change() }
+            val end = SystemClock.uptimeMillis() + waitMs
+            var views = emptyList<List<Int>>()
+            while (views.isEmpty() && SystemClock.uptimeMillis() < end) {
+                SystemClock.sleep(20)
+                phone.runOnMainSync { views = sent.filter { it.getString("t") == "view" }.map { view -> listOf("w", "pw").map(view::getInt) } }
+            }
+            return views
+        }
+        val exact = asked { view.camera.fills = true; view.setMac(600f, 1110f, 300f, 500f, 1200) }
+        assertEquals(listOf(listOf(600, 1200)), exact)
+        assertEquals(listOf(listOf(600, 1080)), asked { view.isSlow = true })
+        assertEquals(emptyList<List<Int>>(), asked(waitMs = 300) { view.isSlow = true })
+        assertEquals(exact, asked { view.isSlow = false })
+    }
+
     @Test fun tapsCountUpToADoubleClick() {
         touch(listOf(500 to 500)); touch(listOf(500 to 500))
         assertEquals(listOf("down", "up", "down", "up"), types)
