@@ -108,6 +108,16 @@ final class CoreTests: XCTestCase {
     catch { XCTAssertTrue(error.localizedDescription.contains("internet connection"), error.localizedDescription) }
   }
 
+  @MainActor func testAnAnsweredRequestsTimeoutLeavesTheNextOneWaiting() async throws {
+    let answers = Answers()
+    let first = await answers.next(within: 0.2) { answers.arrived("first") }
+    XCTAssertEqual(first, "first")
+    let second = await answers.next(within: 5) { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { answers.arrived("second") } }
+    XCTAssertEqual(second, "second")
+    let unanswered = await answers.next(within: 0.1) {}
+    XCTAssertNil(unanswered)
+  }
+
   func testPermissionTextsNameThePlaceInThisSystem() {
     func name(_ major: Int, _ minor: Int) -> String { ControlPermission.name(on: OperatingSystemVersion(majorVersion: major, minorVersion: minor, patchVersion: 0)) }
     XCTAssertEqual([name(15, 6), name(26, 5)], ["Accessibility", "Accessibility"])

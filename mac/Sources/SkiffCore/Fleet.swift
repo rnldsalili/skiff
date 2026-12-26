@@ -77,7 +77,7 @@ struct Signal: Codable {
   @ObservationIgnored private var wokeAt = -Double.infinity
   @ObservationIgnored private var invite: PairingCode?
   @ObservationIgnored private var joining: Set<String> = []
-  @ObservationIgnored private var links: [CheckedContinuation<String?, Never>] = []
+  @ObservationIgnored private let links = Answers()
   @ObservationIgnored private var signIn: Task<Void, Never>?
   @ObservationIgnored private var creating: Task<Void, Error>?
 
@@ -231,7 +231,7 @@ struct Signal: Codable {
     (isPending, isOnline, hasState, devices, requests, trusted, invite, joining) = (false, false, false, [], [], [], nil, [])
     (approver, approved, latest) = (nil, nil, nil)
     note = reason
-    links.forEach { $0.resume(returning: nil) }; links = []
+    links.giveUp()
     reconsider()
     onChange.values.forEach { $0() }
     onGone()
@@ -354,7 +354,7 @@ struct Signal: Codable {
       toLink(from, signal)
     case "ice": onIce(news.servers ?? [], news.limited == true)
     case "gone": if let to = news.to { onAbsent(to) }
-    case "link": if !links.isEmpty { links.removeFirst().resume(returning: news.code) }
+    case "link": links.arrived(news.code)
     default: break
     }
   }
@@ -427,15 +427,27 @@ struct Signal: Codable {
 
   @MainActor public func accountPage() async throws -> URL {
     guard isCurrent else { throw Problem(Self.unreachable) }
-    let code = await withCheckedContinuation { (waiting: CheckedContinuation<String?, Never>) in
-      links.append(waiting)
-      send(Frame(k: "link"))
-      DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
-        guard let self, !links.isEmpty else { return }
-        links.removeFirst().resume(returning: nil)
-      }
-    }
-    guard let code else { throw Problem(Self.unreachable) }
+    guard let code = await links.next(within: 10, ask: { send(Frame(k: "link")) }) else { throw Problem(Self.unreachable) }
     return try Self.page(url, "link=\(code)")
   }
+}
+
+/// The Worker's answers don't name their request, so each goes to whoever has waited longest. Use it on the main thread.
+final class Answers {
+  private var waiting: [(id: UUID, continuation: CheckedContinuation<String?, Never>)] = []
+
+  @MainActor func next(within seconds: Double, ask: () -> Void) async -> String? {
+    let id = UUID()
+    return await withCheckedContinuation { continuation in
+      waiting.append((id, continuation))
+      ask()
+      DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+        guard let self, let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+        waiting.remove(at: index).continuation.resume(returning: nil)
+      }
+    }
+  }
+
+  func arrived(_ answer: String?) { if !waiting.isEmpty { waiting.removeFirst().continuation.resume(returning: answer) } }
+  func giveUp() { while !waiting.isEmpty { arrived(nil) } }
 }
